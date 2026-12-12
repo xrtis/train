@@ -21,13 +21,14 @@ The app holds no decks: both `bun dev` and the built app read them from a GitHub
 can be hosted publicly while the decks stay private. `bun run build` makes `dist/`: static files
 for any HTTPS host.
 
-- **Deck source** (the first screen, then the home footer): repository
+- **Deck source** (the first screen, then Settings, top right of home): repository
   (`owner/name`), branch (empty: default), folder (empty: whole repo) and a
   [fine-grained token](https://github.com/settings/personal-access-tokens/new) limited to that repo
   with **Contents: Read-only**. Every `.md` file under the folder is a deck; `README.md` files are skipped.
-- **Sync**: on start and with the Sync button. One request lists the repo, then only changed files
+- **Sync**: on start and with Sync now in Settings. One request lists the repo, then only changed files
   are downloaded (by content hash). Decks are kept on the device (IndexedDB), so it works offline;
-  a deck that fails to parse is listed under "decks couldn't be read" and the others still load.
+  a deck that fails to parse is listed in Settings under "decks couldn't be read" and the others
+  still load; a red dot on the settings button tells about it, or about a failed sync.
 - **Offline**: a service worker (`web/sw.ts`) caches the app, and pictures from other sites once seen.
 - **Security**: the token stays in the browser's storage. The built page's Content Security Policy
   only lets it talk to itself and `api.github.com`, and deck content is never parsed as HTML.

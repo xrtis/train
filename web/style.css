@@ -320,15 +320,26 @@ button.bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .bar span { position: absolute; left: 0.35rem; top: 50%; translate: 0 -50%; white-space: nowrap; font-size: 0.85rem; }
 .bar small { font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 
-/* home footer: broken decks, where decks come from */
-.source { margin-top: 2rem; display: grid; gap: 0.75rem; }
-.source-line { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: baseline; margin: 0; font-size: 0.9rem; }
-.deck-errors summary { cursor: pointer; color: var(--ko); }
+/* home: settings at the top right, a red dot when a sync failed or a deck is broken */
+.settings-link { position: relative; margin-left: auto; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; color: var(--muted); }
+.settings-link:hover { background: var(--hover); }
+.badge { position: absolute; top: 0.45rem; right: 0.45rem; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--ko); border: 2px solid var(--bg); }
+
+/* settings: sync, deck source */
+.settings-section { margin-bottom: 2rem; }
+.settings-section h2 { font-size: 1.2rem; margin-bottom: 0.75rem; }
+.sync-line { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between; }
+.sync-line p { margin: 0; overflow-wrap: anywhere; }
+p.ko { color: var(--ko); font-weight: 700; }
+.help-fold { margin-bottom: 1rem; }
+.help-fold summary { cursor: pointer; color: var(--accent); font-weight: 700; }
+.deck-errors { margin-top: 0.75rem; }
+.deck-errors summary { cursor: pointer; color: var(--ko); font-weight: 700; }
 .deck-errors ul { margin: 0.5rem 0 0; padding-left: 1.25rem; font-size: 0.85rem; overflow-wrap: anywhere; }
 
 /* deck source setup (GitHub repo + token) */
 .help { padding-left: 1.25rem; line-height: 1.5; }
-.help a, .source a { color: var(--accent); }
+.help a { color: var(--accent); }
 .source-form { display: grid; gap: 1rem; margin-bottom: 1.5rem; }
 .field { display: grid; gap: 0.3rem; }
 .field span { font-weight: 700; }

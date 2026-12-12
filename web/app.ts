@@ -32,6 +32,7 @@ const keyLabel = (n: number) => String((n + 1) % 10);
 let decks: Deck[] = [];
 let deckErrors: string[] = []; // decks that couldn't be read, one message each
 let syncMessage = ""; // GitHub sync in progress or failed ("" = fine)
+let onSync: ((decksChanged: boolean) => void) | null = null; // the screen's update when a sync starts/ends
 let onKey: ((e: KeyboardEvent) => void) | null = null;
 
 document.addEventListener("keydown", (e) => onKey?.(e));
@@ -65,6 +66,7 @@ const FOLDER_ICON = "M3 7.5A1.5 1.5 0 0 1 4.5 6h4.4l2 2h8.6A1.5 1.5 0 0 1 21 9.5
 const CHEVRON_ICON = "M9.5 6.5 15 12l-5.5 5.5";
 const BACK_ICON = "M19 12H5m6-6-6 6 6 6";
 const CLOSE_ICON = "M6 6l12 12M18 6 6 18";
+const SETTINGS_ICON = "M4 7h9m4 0h3M4 17h3m4 0h9M15 4.5v5M9 14.5v5";
 const PICTURE_ICON = "M4 6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zM4 15l4.5-4.5 4 4 2.5-2.5L20 17M15.5 9.5h.01";
 function icon(d: string, cls: string): SVGSVGElement {
   const NS = "http://www.w3.org/2000/svg";
@@ -134,7 +136,7 @@ function link(to: Route, props: Partial<HTMLAnchorElement> & { class?: string },
 
 function titleOf(r: Route): string {
   if (r.page === "home") return r.folder ? folderTitle(r.folder) : "Decks";
-  if (r.page === "source") return "Deck source";
+  if (r.page === "settings") return "Settings";
   const deck = findDeck(r.deck);
   if (!deck) return "Decks";
   if (r.page === "quiz") return deck.quizzes[r.quiz] ? `${label(deck, deck.quizzes[r.quiz]!)} · ${deck.title}` : deck.title;
@@ -146,9 +148,10 @@ function titleOf(r: Route): string {
 function render() {
   route = parseHash(location.hash, (id) => !!findDeck(id));
   onKey = null;
+  onSync = null;
   document.title = route.page === "home" && !route.folder ? "Brain" : `${titleOf(route)} · Brain`;
   if (route.page === "home") return home(route.folder);
-  if (route.page === "source") return sourcePage();
+  if (route.page === "settings") return settingsPage();
   const deck = findDeck(route.deck)!;
   if (route.page === "deck") return deckPage(deck);
   if (route.page === "browse") return browse(deck);
@@ -264,7 +267,16 @@ function home(folder: string) {
   search.oninput = render;
   render();
 
-  show(folder ? topBar(folderTitle(folder)) : h("header", { class: "top-bar" }, h("h1", {}, "Decks")), search, list, empty, sourceFooter());
+  onSync = (changed) => changed && render();
+  show(folder ? topBar(folderTitle(folder)) : h("header", { class: "top-bar" }, h("h1", {}, "Decks"), settingsLink()), search, list, empty);
+}
+
+/** Top right of home: the way to settings, with a dot when something needs a look. */
+function settingsLink() {
+  const problem = syncFailed() ? `sync failed: ${syncMessage}` : deckErrors.length ? `${deckErrors.length} ${deckErrors.length === 1 ? "deck" : "decks"} couldn't be read` : "";
+  const a = link({ page: "settings" }, { class: "settings-link" }, icon(SETTINGS_ICON, "back-icon"), problem && h("span", { class: "badge" }));
+  a.setAttribute("aria-label", problem ? `Settings (${problem})` : "Settings");
+  return a;
 }
 
 // --- where decks come from -------------------------------------------------------------------
@@ -276,7 +288,7 @@ function setDecks(set: DeckSet) {
 }
 
 async function start() {
-  if (!getSource()) return go({ page: "source" }, true);
+  if (!getSource()) return go({ page: "settings" }, true);
   const files = await cachedFiles();
   if (files.length) {
     setDecks(parseDecks(files));
@@ -293,17 +305,22 @@ async function start() {
 async function syncNow() {
   const src = getSource();
   if (!src) return;
-  syncMessage = "Syncing…";
-  if (route.page === "home") render();
+  syncMessage = SYNCING;
+  onSync?.(false);
+  let changed = false;
   try {
-    const { files, changed } = await sync(src);
-    if (changed || !decks.length) setDecks(parseDecks(files));
+    const result = await sync(src);
+    changed = result.changed > 0 || !decks.length; // number of files that changed
+    if (changed) setDecks(parseDecks(result.files));
     syncMessage = "";
   } catch (e) {
     syncMessage = (e as Error).message;
+    changed = true; // home shows the warning dot
   }
-  if (route.page === "home") render();
+  onSync?.(changed);
 }
+const SYNCING = "Syncing…";
+const syncFailed = () => !!syncMessage && syncMessage !== SYNCING;
 
 const timeAgo = (ms: number) => {
   const min = Math.round((Date.now() - ms) / 60000);
@@ -313,31 +330,42 @@ const timeAgo = (ms: number) => {
   return `${Math.round(min / 60 / 24)} days ago`;
 };
 
-/** Home footer: broken decks, where decks come from, Sync and Deck source buttons. */
-function sourceFooter() {
-  const src = getSource();
-  const settings = link({ page: "source" }, {}, "Deck source");
-  const syncButton = src && h("button", { class: "link" }, "Sync");
-  if (syncButton) {
-    syncButton.disabled = syncMessage === "Syncing…";
-    syncButton.onclick = () => void syncNow();
-  }
-  const synced = lastSync();
-  const status = src ? syncMessage || `${src.repo}${src.folder ? `/${src.folder}` : ""} · synced ${synced ? timeAgo(synced) : "never"}` : "";
-  const line = h("p", { class: "muted source-line" }, h("span", { role: "status" }, status), syncButton, settings);
-  const errors =
-    deckErrors.length > 0 &&
-    h(
-      "details",
-      { class: "deck-errors" },
-      h("summary", {}, `⚠ ${deckErrors.length} ${deckErrors.length === 1 ? "deck" : "decks"} couldn't be read`),
-      h("ul", {}, ...deckErrors.map((e) => h("li", {}, e))),
+/** Settings, sync section: where decks come from, when they were synced, Sync now, broken decks. */
+function syncSection() {
+  const src = getSource()!;
+  const section = h("section", { class: "settings-section" });
+  section.setAttribute("aria-labelledby", "sync-title");
+  const update = () => {
+    const synced = lastSync();
+    const button = h("button", {}, syncMessage === SYNCING ? SYNCING : "Sync now");
+    button.disabled = syncMessage === SYNCING;
+    button.onclick = () => void syncNow();
+    const where = `${src.repo}${src.folder ? `/${src.folder}` : ""}`;
+    section.replaceChildren(
+      h("h2", { id: "sync-title" }, "Sync"),
+      h(
+        "div",
+        { class: "sync-line" },
+        h("p", { role: "status", class: syncFailed() ? "ko" : "muted" }, syncFailed() ? syncMessage : `${where} · synced ${synced ? timeAgo(synced) : "never"}`),
+        button,
+      ),
+      deckErrors.length
+        ? h(
+            "details",
+            { class: "deck-errors" },
+            h("summary", {}, `${deckErrors.length} ${deckErrors.length === 1 ? "deck" : "decks"} couldn't be read`),
+            h("ul", {}, ...deckErrors.map((e) => h("li", {}, e))),
+          )
+        : "",
     );
-  return h("footer", { class: "source" }, errors, line);
+  };
+  update();
+  onSync = update;
+  return section;
 }
 
-/** Set up the GitHub repo the decks come from (fine-grained token, read-only). */
-function sourcePage() {
+/** Settings: sync, and the GitHub repo the decks come from (fine-grained token, read-only). On first run, only the latter. */
+function settingsPage() {
   const src = getSource();
   const input = (props: Partial<HTMLInputElement>) =>
     h("input", { autocomplete: "off", autocapitalize: "off", spellcheck: false, ...props });
@@ -381,7 +409,7 @@ function sourcePage() {
   };
 
   const tokenLink = h("a", { href: "https://github.com/settings/personal-access-tokens/new", target: "_blank", rel: "noopener" }, "create a fine-grained token");
-  const help = h(
+  const steps = h(
     "ol",
     { class: "muted help" },
     h("li", {}, "On GitHub, ", tokenLink, "."),
@@ -400,7 +428,11 @@ function sourcePage() {
       await start();
     };
   }
-  show(src ? topBar("Deck source") : h("header", { class: "top-bar" }, h("h1", {}, "Deck source")), help, form, forgetButton);
+  // set up: the steps are the page; later they fold away under the form
+  const help = src ? h("details", { class: "help-fold" }, h("summary", {}, "How to make a token"), steps) : steps;
+  const source = h("section", { class: "settings-section" }, h("h2", { id: "source-title" }, "Deck source"), help, form, forgetButton);
+  source.setAttribute("aria-labelledby", "source-title");
+  show(src ? topBar("Settings") : h("header", { class: "top-bar" }, h("h1", {}, "Brain")), src && syncSection(), source);
   if (!src) repo.focus();
 }
 

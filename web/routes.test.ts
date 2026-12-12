@@ -14,7 +14,7 @@ describe("routes", () => {
       { page: "tree", deck: "top" },
       { page: "timeline", deck: "history/dynasties/carolingiens" },
       { page: "quiz", deck: "codes/morse", quiz: 2 },
-      { page: "source" },
+      { page: "settings" },
       { page: "deck", deck: "cinéma/disney" },
     ];
     for (const r of routes) expect(parseHash(toHash(r), isDeck)).toEqual(r);
@@ -35,6 +35,6 @@ describe("routes", () => {
     expect(parentOf({ page: "deck", deck: "history/dynasties/carolingiens" })).toEqual({ page: "home", folder: "history/dynasties" });
     expect(parentOf({ page: "home", folder: "history/dynasties" })).toEqual({ page: "home", folder: "history" });
     expect(parentOf({ page: "home", folder: "history" })).toEqual(HOME);
-    expect(parentOf({ page: "source" })).toEqual(HOME);
+    expect(parentOf({ page: "settings" })).toEqual(HOME);
   });
 });
