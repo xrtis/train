@@ -707,8 +707,15 @@ function play(deck: Deck, quiz: Quiz, questions: Question[]) {
   const prompt = h("div", { class: quiz.kind === "which" ? "prompt which" : "prompt" });
   const credit = h("p", { class: "credit muted" });
   const choices = h("div", { class: "choices" });
-  const feedback = h("div", { class: "feedback" });
-  feedback.setAttribute("aria-live", "polite");
+  // feedback: the colours say right or wrong; screen readers hear it. A wrong pick waits for Next,
+  // always there (invisible until then) so nothing moves; a wrong typed answer shows the right one.
+  const said = h("span", { class: "visually-hidden" });
+  said.setAttribute("aria-live", "polite");
+  const answer = h("span", { class: "ko" });
+  const cont = h("button", { type: "button", class: "primary next" }, "Next ↵");
+  let goOn = () => {};
+  cont.onclick = () => goOn();
+  const feedback = h("div", { class: "feedback" }, said, typed ? answer : cont);
   const input = h("input", { type: "text", autocomplete: "off", spellcheck: false });
   input.setAttribute("autocapitalize", "off");
   input.setAttribute("aria-label", `Type the ${typed ? fieldName(deck, quiz.answer) : "answer"}`);
@@ -745,7 +752,9 @@ function play(deck: Deck, quiz: Quiz, questions: Question[]) {
     const by = quiz.kind !== "which" && isSvg(q.prompt) ? deck.cards[q.card]?.credit : undefined;
     credit.textContent = by ? `Image: ${by}` : "";
     credit.hidden = !by;
-    feedback.replaceChildren();
+    said.textContent = "";
+    answer.replaceChildren();
+    feedback.classList.remove("waiting");
     const buttons = q.choices.map((choice, n) => {
       const b = h("button", {}, h("kbd", {}, keyLabel(n)), value(choice));
       b.onclick = () => pick(choice);
@@ -764,6 +773,7 @@ function play(deck: Deck, quiz: Quiz, questions: Question[]) {
       i++;
       next();
     };
+    goOn = advance;
     // Enter on the keyboard or the button: check, then (once answered) go on
     form.onsubmit = (e) => {
       e.preventDefault();
@@ -780,18 +790,16 @@ function play(deck: Deck, quiz: Quiz, questions: Question[]) {
         if (q.choices[n] === q.answer) b.classList.add("ok");
         else if (q.choices[n] === choice) b.classList.add("ko");
       });
+      said.textContent = right ? "Correct" : isVisual(q.answer) ? "Wrong" : `Wrong, it was ${q.answer}`;
       if (right) {
-        feedback.replaceChildren(h("span", { class: "ok" }, "✓ Correct"));
         setTimeout(advance, 700);
       } else if (typed) {
         missed.push(q);
-        feedback.replaceChildren(h("span", { class: "ko" }, "✗ It was ", value(q.answer)));
+        answer.replaceChildren(value(q.answer));
         submit.textContent = "Next ↵";
       } else {
         missed.push(q);
-        const cont = h("button", { class: "primary" }, "Next ↵");
-        cont.onclick = advance;
-        feedback.replaceChildren(h("span", { class: "ko" }, "✗ It was ", value(q.answer)), cont);
+        feedback.classList.add("waiting");
         cont.focus();
       }
     };

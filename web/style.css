@@ -178,8 +178,12 @@ button.link:hover { text-decoration: underline; }
   .prompt { min-height: 9rem; }
 }
 .feedback { min-height: 3rem; margin-top: 1rem; display: flex; justify-content: space-between; align-items: center; }
-.feedback .ok { color: var(--ok); font-weight: 800; }
 .feedback .ko { color: var(--ko); font-weight: 800; }
+/* Next after a wrong pick: always laid out, shown when waiting, so the screen doesn't move */
+.feedback .next { flex: 1; margin-bottom: var(--lip); }
+.feedback:not(.waiting) .next { visibility: hidden; }
+/* Check and Next ↵ the same width: the field doesn't move */
+.typed button { min-inline-size: 6.5rem; }
 
 .missed-title { margin-top: 2rem; }
 /* results: the buttons after the missed cards */
