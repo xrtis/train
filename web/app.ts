@@ -1,6 +1,6 @@
 import { fieldName, fieldType, isHidden, isImageUrl, isSvg, parseDecks, parseTags, type Deck, type DeckSet, type Quiz } from "../src/deck.ts";
-import { sortable, sortedBy, valuesInOrder } from "../src/fields.ts";
 import { buildRound, isCorrect, type Question } from "../src/quiz.ts";
+import { describeSlice, firstSizes, groupedCount, groupFields, groupsOf, orderedCards, parseSlice, sliceCards, sliceOptions, sortFields, type Slice } from "../src/slice.ts";
 import { buildTree, type TreeNode } from "../src/tree.ts";
 import { formatSpan, formatYear, layoutTimeline, ticks } from "../src/timeline.ts";
 import { carousel } from "./carousel.ts";
@@ -24,9 +24,24 @@ try {
   Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}"));
 } catch {}
 const savePrefs = () => localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+// the part of each deck to practise (src/slice.ts), kept on this device per deck
+const SLICES_KEY = "brain.slices";
+let slices: Record<string, unknown> = {};
+try {
+  slices = JSON.parse(localStorage.getItem(SLICES_KEY) ?? "{}");
+} catch {}
+const sliceOf = (deck: Deck): Slice => parseSlice(slices[deck.id]);
+const saveSlice = (deck: Deck, slice: Slice) => {
+  if (slice.n === undefined && !Object.keys(slice.groups).length) delete slices[deck.id];
+  else slices[deck.id] = slice;
+  localStorage.setItem(SLICES_KEY, JSON.stringify(slices));
+};
 let deckFilter = ""; // home filter text, kept while navigating
-const newRound = (deck: Deck, quiz: Quiz, cards?: number[]) =>
-  buildRound(deck, quiz, cards ? { cards, nChoices: prefs.nChoices } : { size: prefs.roundSize, nChoices: prefs.nChoices });
+/** A round on the deck's slice (or on given cards: the missed ones); wrong choices from the slice first. */
+const newRound = (deck: Deck, quiz: Quiz, cards?: number[]) => {
+  const slice = sliceCards(deck, sliceOf(deck));
+  return buildRound(deck, quiz, { cards: cards ?? slice, pool: slice, size: cards ? undefined : prefs.roundSize || undefined, nChoices: prefs.nChoices });
+};
 // keys 1–9 pick choices 1–9, 0 picks the 10th
 const keyLabel = (n: number) => String((n + 1) % 10);
 let decks: Deck[] = [];
@@ -464,46 +479,186 @@ function deckPage(deck: Deck) {
     b.onclick = () => startSheet(deck, g);
     return b;
   });
+  // what rounds ask about: a sliders button (as in browse) opens the Cards sheet; a line says it when it isn't all
+  const slice = h("p", { class: "slice muted" });
+  const sliceButton = sliceable(deck) && h("button", { class: "icon-button" });
+  const showSlice = () => {
+    const on = slicedOptions(deck);
+    slice.textContent = on ? describeSlice(deck, sliceOf(deck)) : "";
+    slice.hidden = !on;
+    if (sliceButton) setOptionsButton(sliceButton, on, "Cards");
+  };
+  showSlice();
+  if (sliceButton) sliceButton.onclick = () => cardsSheet(deck, { count: () => sliceCards(deck, sliceOf(deck)).length, onChange: showSlice });
 
   show(
     topBar(deck.title, h("span", { class: "count muted" }, String(deck.cards.length))),
-    views,
-    h("h2", { class: "modes-title" }, "Quiz"),
+    h("div", { class: "toolbar" }, views, sliceButton),
+    // the heading, with the slice at its right end
+    h("div", { class: "modes-head" }, h("h2", { class: "modes-title" }, "Quiz"), slice),
     h("div", { class: "quiz-list" }, ...quizzes),
   );
+}
+
+/** Radios as a row of buttons. */
+function segmented<T extends string | number>(legend: string, name: string, options: [T, string][], current: T, set: (v: T) => void) {
+  const fs = h("fieldset", { class: "segmented" }, h("legend", {}, legend));
+  for (const [v, text] of options) {
+    const radio = h("input", { type: "radio", name, checked: v === current, className: "visually-hidden" });
+    radio.onchange = () => set(v);
+    fs.append(h("label", {}, radio, text));
+  }
+  return fs;
+}
+
+/** A sliders button's look: the count of options on as a badge, and its name. */
+function setOptionsButton(button: HTMLElement, on: number, name: string) {
+  button.replaceChildren(icon(FILTER_ICON, "back-icon"), on ? h("span", { class: "count-badge" }, String(on)) : "");
+  button.setAttribute("aria-label", on ? `${name}, ${on} on` : name);
+}
+
+/** Options on in a deck's slice: 1 for "first N" when it cuts, plus each checked group; 0 is every card. */
+const slicedOptions = (deck: Deck) => sliceOptions(deck, sliceOf(deck));
+
+/** Can a deck be sliced: more than one "first N" size, groups, or fields to order by? */
+const sliceable = (deck: Deck) => firstSizes(deck.cards.length).length > 1 || groupFields(deck).length > 0 || sortFields(deck).length > 0;
+
+interface CardsSheetOptions {
+  /** how many cards the Done button announces (browse: those matching the search too) */
+  count: () => number;
+  /** called after every change: the slice is saved at once */
+  onChange: () => void;
+}
+
+/**
+ * Bottom sheet for the deck's slice, the cards you're learning (browse shows them, rounds ask them):
+ * groups (category values, tags), an order, then the first N of them (a slider). The same in browse and on the deck page.
+ */
+function cardsSheet(deck: Deck, opts: CardsSheetOptions) {
+  const title = h("h1", { id: "cards-title" }, "Cards");
+  const saved = sliceOf(deck);
+  // order: deck order, or by a field (periods by date, numbers numerically, categories in deck order);
+  // our own arrow on the native select (appearance: none keeps the phone's picker)
+  const sort = h("select", {}, h("option", { value: "" }, "Deck order"), ...sortFields(deck).map((f) => h("option", { value: f }, fieldName(deck, f))));
+  sort.value = saved.sort && sortFields(deck).includes(saved.sort) ? saved.sort : "";
+  const orderRow = sortFields(deck).length > 0 && h("label", { class: "order-row" }, h("span", { class: "muted" }, "Order"), h("span", { class: "select" }, sort));
+  // first n (none: all) of the cards the checked groups leave; n is kept when groups change
+  let n = saved.n;
+  const fields = groupFields(deck);
+
+  const firstLabel = h("span", {});
+  const range = h("input", { type: "range", min: "0", step: "1" });
+  const firstPanel = h("label", { class: "first-n" }, firstLabel, range);
+  let sizes: number[] = [];
+  range.oninput = () => {
+    const i = Number(range.value);
+    n = i >= sizes.length - 1 ? undefined : sizes[i];
+    update();
+  };
+
+  const boxes: [string, HTMLInputElement][] = [];
+  const groupSets = fields.map((f) => {
+    const checked = new Set(saved.groups[f] ?? []);
+    return h(
+      "fieldset",
+      { class: "tags" },
+      h("legend", { class: "muted" }, fieldName(deck, f)),
+      ...groupsOf(deck, f).map(([v, count]) => {
+        const box = h("input", { type: "checkbox", value: v, checked: checked.has(v) });
+        boxes.push([f, box]);
+        return h("label", { class: "chip" }, box, `${v} `, h("span", { class: "muted" }, String(count)));
+      }),
+    );
+  });
+  foldLongLists(groupSets);
+  const groupsPanel = fields.length > 0 && h("div", { class: "groups" }, ...groupSets);
+
+  const draft = (): Slice => {
+    const groups: Record<string, string[]> = {};
+    for (const [f, b] of boxes) if (b.checked) (groups[f] ??= []).push(b.value);
+    const slice: Slice = { groups };
+    if (sort.value) slice.sort = sort.value;
+    if (n !== undefined) slice.n = n;
+    return slice;
+  };
+  // the slider goes up to what the groups leave; its far right is all of them
+  const showFirst = () => {
+    const m = groupedCount(deck, draft());
+    sizes = firstSizes(m);
+    range.max = String(sizes.length - 1);
+    const i = n === undefined ? sizes.length - 1 : sizes.findIndex((s) => s >= n!);
+    range.value = String(i < 0 ? sizes.length - 1 : i);
+    firstLabel.textContent = n === undefined || n >= m ? `All ${m}` : `First ${n} of ${m}`;
+    firstPanel.hidden = sizes.length < 2;
+  };
+
+  const main = h("button", { class: "primary start", value: "done" });
+  const reset = h("button", { type: "button" }, "Reset");
+  reset.onclick = () => {
+    n = undefined;
+    sort.value = "";
+    for (const [, b] of boxes) b.checked = false;
+    update();
+  };
+  const update = () => {
+    saveSlice(deck, draft());
+    opts.onChange();
+    showFirst();
+    const count = opts.count();
+    main.textContent = `Done · ${count} ${count === 1 ? "card" : "cards"}`;
+    reset.disabled = !slicedOptions(deck);
+  };
+  const form = h(
+    "form",
+    { method: "dialog" },
+    h("div", { class: "sheet-body" }, orderRow, firstPanel, groupsPanel),
+    h("div", { class: "sheet-foot two" }, reset, main),
+  );
+  form.addEventListener("change", (e) => e.target !== range && update()); // ticks, order
+  update();
+  const dialog = h("dialog", { class: "sheet" }, title, form);
+  dialog.setAttribute("aria-labelledby", title.id);
+  dialog.setAttribute("closedby", "any"); // a tap outside, Esc or the back gesture close it (keeping the choice)
+  dialog.addEventListener("close", () => dialog.remove());
+  app.append(dialog);
+  dialog.showModal();
 }
 
 /** Bottom sheet before a round: pick or type (when the quiz has both), choices, questions, Start. */
 function startSheet(deck: Deck, g: QuizGroup) {
   const both = g.pick !== undefined && g.type !== undefined;
   let answer: Prefs["answer"] = both ? prefs.answer : g.type !== undefined ? "type" : "pick";
-  const segmented = <T extends string | number>(legend: string, name: string, options: [T, string][], current: T, set: (v: T) => void) => {
-    const fs = h("fieldset", { class: "segmented" }, h("legend", {}, legend));
-    for (const [v, text] of options) {
-      const radio = h("input", { type: "radio", name, checked: v === current, className: "visually-hidden" });
-      radio.onchange = () => set(v);
-      fs.append(h("label", {}, radio, text));
-    }
-    return fs;
-  };
   const title = h("h1", { id: "sheet-title" }, label(deck, g.quiz));
+
   const choices = segmented("Choices", "choices", CHOICES.map((n) => [n, String(n)] as [number, string]), prefs.nChoices, (n) => (prefs.nChoices = n));
   const showChoices = () => (choices.hidden = answer === "type");
-  const start = h("button", { class: "primary start", value: "start", autofocus: true }, "Start");
-  const form = h(
-    "form",
-    { method: "dialog" },
+  const start = h("button", { class: "primary start", value: "start", autofocus: true });
+  // the real number of questions: the slice's cards (those with a tag, for "which one"), up to the round size
+  const update = () => {
+    const asked = sliceCards(deck, sliceOf(deck)).filter((i) => g.quiz.kind !== "which" || parseTags(deck.cards[i]![g.quiz.tags]).yes.length > 0);
+    const n = prefs.roundSize ? Math.min(prefs.roundSize, asked.length) : asked.length;
+    start.textContent = `Start · ${n} ${n === 1 ? "question" : "questions"}`;
+  };
+  const body = h(
+    "div",
+    { class: "sheet-body" },
     both &&
       segmented<Prefs["answer"]>("Answer", "answer", [["pick", "Multiple choice"], ["type", "Type"]], answer, (v) => {
         answer = prefs.answer = v;
         showChoices();
       }),
     choices,
-    segmented("Questions", "size", SIZES.map((n) => [n, n ? String(n) : "All"] as [number, string]), prefs.roundSize, (n) => (prefs.roundSize = n)),
-    start,
+    segmented("Questions", "size", SIZES.map((n) => [n, n ? String(n) : "All"] as [number, string]), prefs.roundSize, (n) => {
+      prefs.roundSize = n;
+      update();
+    }),
   );
+  const form = h("form", { method: "dialog" }, body, h("div", { class: "sheet-foot" }, start));
   showChoices();
-  const dialog = h("dialog", { class: "sheet" }, title, form);
+  update();
+  // a reminder of the deck's slice, when it isn't all cards
+  const slice = slicedOptions(deck) > 0 && h("p", { class: "muted sheet-sub" }, describeSlice(deck, sliceOf(deck)));
+  const dialog = h("dialog", { class: "sheet" }, title, slice, form);
   dialog.setAttribute("aria-labelledby", title.id);
   dialog.setAttribute("closedby", "any"); // a tap outside, Esc or the back gesture close it
   dialog.addEventListener("close", () => {
@@ -515,6 +670,24 @@ function startSheet(deck: Deck, g: QuizGroup) {
   });
   app.append(dialog);
   dialog.showModal();
+}
+
+/** Long lists of options (sheets) fold to their first few, checked ones staying visible, with "Show all N". */
+function foldLongLists(fieldsets: HTMLElement[], over = 8, keep = 6) {
+  for (const fs of fieldsets) {
+    const chips = [...fs.querySelectorAll<HTMLElement>(".chip")];
+    if (chips.length <= over) continue;
+    chips.slice(keep).forEach((c) => c.classList.add("extra"));
+    const all = `Show all ${chips.length}`;
+    const more = h("button", { type: "button", class: "link more" }, all);
+    more.setAttribute("aria-expanded", "false");
+    more.onclick = () => {
+      const open = fs.classList.toggle("unfolded");
+      more.textContent = open ? "Show fewer" : all;
+      more.setAttribute("aria-expanded", String(open));
+    };
+    fs.append(more);
+  }
 }
 
 function play(deck: Deck, quiz: Quiz, questions: Question[]) {
@@ -653,7 +826,7 @@ function cardView(deck: Deck, card: Record<string, string>) {
 /**
  * Every card of a deck, as a grid, or full screen one at a time (a swipeable carousel): picture first,
  * then the heading, the rest as a list. Field types (deck header "fields:") drive it: hidden
- * fields are left out, any field but svg/tags can sort, and category and tags fields get filter chips.
+ * fields are left out; the deck's slice (Cards sheet) picks and orders the cards, the search narrows them.
  */
 function browse(deck: Deck) {
   const search = h("input", { type: "search", placeholder: "Filter…", autocomplete: "off" });
@@ -661,60 +834,21 @@ function browse(deck: Deck) {
   const count = h("span", { class: "muted" });
   count.setAttribute("aria-live", "polite");
 
-  const names = [...new Set(deck.cards.flatMap((c) => Object.keys(c)))].filter((f) => !isHidden(deck, f));
-  const ofType = (t: string) => names.filter((f) => fieldType(deck, f) === t);
-
   const cards = deck.cards.map((card) => ({ card, ...cardView(deck, card) }));
 
-  // chips: category fields (a card matches if its value is one of the checked ones) and
-  // tags fields (a card matches if it surely has every checked tag; "cross?" is unsure)
-  type Chips = { field: string; kind: "category" | "tags"; boxes: HTMLInputElement[] };
-  const chipSets: Chips[] = [];
-  const chipFieldsets = [...ofType("category"), ...ofType("tags")].map((field) => {
-    const kind = fieldType(deck, field) as Chips["kind"];
-    const counts = new Map<string, number>();
-    if (kind === "category") for (const v of valuesInOrder(deck.cards, field)) counts.set(v, 0);
-    for (const c of deck.cards) {
-      const vs = kind === "category" ? (c[field] ? [c[field]] : []) : parseTags(c[field]).yes;
-      for (const v of vs) counts.set(v, (counts.get(v) ?? 0) + 1);
-    }
-    // categories in deck order; tags by how common they are
-    const entries = kind === "category" ? [...counts] : [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    const boxes = entries.map(([v]) => h("input", { type: "checkbox", value: v }));
-    chipSets.push({ field, kind, boxes });
-    return h(
-      "fieldset",
-      { class: "tags" },
-      h("legend", { class: "muted" }, fieldName(deck, field)),
-      ...entries.map(([v, n], i) => h("label", { class: "chip" }, boxes[i]!, `${v} `, h("span", { class: "muted" }, String(n)))),
-    );
-  });
-  const matches = (card: Record<string, string>) =>
-    chipSets.every(({ field, kind, boxes }) => {
-      const wanted = boxes.filter((b) => b.checked).map((b) => b.value);
-      if (!wanted.length) return true;
-      if (kind === "category") return wanted.includes(card[field] ?? "");
-      const has = new Set(parseTags(card[field]).yes);
-      return wanted.every((t) => has.has(t));
-    });
-
-  // sort: deck order, or any sortable field (periods by date, numbers numerically, categories in deck order)
-  const sortFields = names.filter((f) => sortable(fieldType(deck, f)));
-  // one row however many fields: the phone's own picker lists them
-  const sort = h("select", {}, h("option", { value: "" }, "Deck order"), ...sortFields.map((f) => h("option", { value: f }, fieldName(deck, f))));
-  const sortSet = sortFields.length > 0 && h("label", { class: "sort-row" }, h("span", { class: "muted" }, "Sort by"), h("span", { class: "select" }, sort));
-  const sortField = () => sort.value;
-  // the grid holds every card (filtered ones hidden); a card opens the full-screen carousel on it
+  // the grid holds every card (filtered ones hidden), in the slice's order; a card opens the
+  // full-screen carousel on it
   const grid = h("div", { class: "cards" });
   for (const c of cards) c.el.tabIndex = 0;
   let idx: number[] = [];
+  let orderKey: string | undefined = "";
   const order = () => {
-    const f = sortField();
-    idx = f ? sortedBy(deck.cards, f, fieldType(deck, f)) : deck.cards.map((_, i) => i);
+    const slice = sliceOf(deck);
+    if (orderKey === (slice.sort ?? "") && idx.length) return;
+    orderKey = slice.sort ?? "";
+    idx = orderedCards(deck, slice);
     grid.replaceChildren(...idx.map((i) => cards[i]!.el));
   };
-  if (sortSet) sortSet.onchange = () => (order(), filter());
-  order();
 
   // carousel: a modal <dialog> filling the screen (Esc, the back gesture or ✕ close it), showing
   // copies of the cards the grid shows, in the grid's order
@@ -758,70 +892,33 @@ function browse(deck: Deck) {
     }
   });
 
-  // sort and chips live in a sheet, opened by a button showing how many are on
-  const filterButton = (sortSet || chipFieldsets.length > 0) && h("button", { class: "icon-button" }, icon(FILTER_ICON, "back-icon"));
-  const sheetTitle = h("h1", { id: "filters-title" }, "Sort and filter");
-  const done = h("button", { class: "primary", value: "done" });
-  const reset = h("button", { type: "button" }, "Reset");
-  reset.onclick = () => {
-    for (const { boxes } of chipSets) for (const b of boxes) b.checked = false;
-    sort.value = "";
-    order();
-    filter();
-  };
-  // long groups fold to their first few options (checked ones stay visible), with "Show all N"
-  const FOLD_OVER = 8;
-  const FOLDED = 6;
-  for (const fs of chipFieldsets) {
-    const chips = [...fs.querySelectorAll<HTMLElement>(".chip")];
-    if (chips.length <= FOLD_OVER) continue;
-    chips.slice(FOLDED).forEach((c) => c.classList.add("extra"));
-    const all = `Show all ${chips.length}`;
-    const more = h("button", { type: "button", class: "link more" }, all);
-    more.setAttribute("aria-expanded", "false");
-    more.onclick = () => {
-      const open = fs.classList.toggle("unfolded");
-      more.textContent = open ? "Show fewer" : all;
-      more.setAttribute("aria-expanded", String(open));
-    };
-    fs.append(more);
-  }
-  // the title and the buttons stay put; the options scroll between them
-  const sheet = h(
-    "dialog",
-    { class: "sheet filters" },
-    sheetTitle,
-    h("form", { method: "dialog" }, h("div", { class: "sheet-body" }, sortSet, ...chipFieldsets), h("div", { class: "row" }, reset, done)),
-  );
-  sheet.setAttribute("aria-labelledby", sheetTitle.id);
-  sheet.setAttribute("closedby", "any");
-  if (filterButton) filterButton.onclick = () => sheet.showModal();
+  // the deck's slice (the same as quizzes) lives in the Cards sheet, opened by a button showing
+  // how many options are on; the search field narrows further, just here
+  const filterButton = sliceable(deck) && h("button", { class: "icon-button" });
+  let shown = 0;
+  if (filterButton)
+    filterButton.onclick = () =>
+      cardsSheet(deck, { count: () => shown, onChange: filter });
 
   const filter = () => {
     const q = search.value.trim().toLowerCase();
-    let shown = 0;
-    for (const c of cards) {
-      c.el.hidden = (!!q && !c.text.includes(q)) || !matches(c.card);
+    order();
+    const inSlice = new Set(sliceCards(deck, sliceOf(deck)));
+    shown = 0;
+    cards.forEach((c, i) => {
+      c.el.hidden = (!!q && !c.text.includes(q)) || !inSlice.has(i);
       if (!c.el.hidden) shown++;
-    }
+    });
     count.textContent = shown < cards.length ? `${shown} / ${cards.length} cards` : `${cards.length} cards`;
-    done.textContent = `Show ${shown} ${shown === 1 ? "card" : "cards"}`;
-    if (filterButton) {
-      const on = chipSets.reduce((n, { boxes }) => n + boxes.filter((b) => b.checked).length, sortField() ? 1 : 0);
-      filterButton.replaceChildren(icon(FILTER_ICON, "back-icon"), on ? h("span", { class: "count-badge" }, String(on)) : "");
-      filterButton.setAttribute("aria-label", on ? `Sort and filter, ${on} on` : "Sort and filter");
-      reset.disabled = !on;
-    }
+    if (filterButton) setOptionsButton(filterButton, slicedOptions(deck), "Cards");
   };
   search.oninput = filter;
-  for (const fs of chipFieldsets) fs.onchange = filter;
   filter();
 
   show(
     topBar(deck.title, count),
     h("div", { class: "toolbar" }, search, filterButton),
     grid,
-    sheet,
     dialog,
   );
   if (matchMedia("(pointer: fine)").matches) search.focus(); // not on phones: it would open the keyboard
@@ -908,7 +1005,7 @@ function results(deck: Deck, quiz: Quiz, total: number, missed: Question[]) {
 
   show(
     h("h1", {}, `${score} / ${total} ${score === total ? "🎉" : ""}`),
-    h("p", { class: "muted" }, `${deck.title} · ${label(deck, quiz)}${quiz.kind === "type" ? " · typed" : ""}`),
+    h("p", { class: "muted" }, [deck.title, label(deck, quiz), quiz.kind === "type" && "typed", slicedOptions(deck) > 0 && describeSlice(deck, sliceOf(deck))].filter(Boolean).join(" · ")),
     h("div", { class: "row" }, again, missed.length > 0 && retry, done),
     missed.length > 0 && h("h2", { class: "missed-title" }, "Missed"),
     h("ul", { class: "missed" }, ...missed.map((m) => h("li", {}, quiz.kind !== "which" ? value(m.prompt) : `${m.prompt}:`, "→", value(m.answer)))),

@@ -18,7 +18,8 @@ const normalize = (s: string) =>
 export const isCorrect = (q: Question, typed: string) => normalize(typed) === normalize(q.answer);
 
 export interface RoundOptions {
-  cards?: number[]; // subset of card indexes to ask about (default: all); wrong choices still come from the whole deck
+  cards?: number[]; // subset of card indexes to ask about (default: all)
+  pool?: number[]; // cards to take wrong choices from first (default: all), topped up from the whole deck
   size?: number; // max questions (default: all)
   nChoices?: number; // default 4
   rand?: () => number;
@@ -39,21 +40,35 @@ export function buildRound(deck: Deck, quiz: Quiz, opts: RoundOptions = {}): Que
   const { size, nChoices = 4, rand = Math.random } = opts;
   const indexes = opts.cards ?? deck.cards.map((_, i) => i);
   const make = { recall: recallQuestion, type: typeQuestion, which: whichQuestion }[quiz.kind];
+  const pool = poolOf(deck, opts.pool);
   const questions: Question[] = [];
   for (const i of shuffle(indexes, rand)) {
     if (size && questions.length >= size) break;
-    const q = make(deck, quiz as never, i, nChoices, rand);
+    const q = make(deck, quiz as never, i, nChoices, rand, pool);
     if (q) questions.push(q);
   }
   return questions;
 }
 
+/** Cards to draw wrong choices from: the preferred ones (shuffled later), then the rest. */
+type Pool = { first: Card[]; rest: Card[] };
+function poolOf(deck: Deck, preferred?: number[]): Pool {
+  if (!preferred) return { first: deck.cards, rest: [] };
+  const inPool = new Set(preferred);
+  return { first: preferred.map((i) => deck.cards[i]!), rest: deck.cards.filter((_, i) => !inPool.has(i)) };
+}
+
+/** n distinct values from the pool's preferred cards first, then from the rest, skipping `not`. */
+function wrongValues(pool: Pool, value: (c: Card) => string | undefined, not: string, n: number, rand: () => number, keep = (_: Card) => true): string[] {
+  const values = (cards: Card[]) => shuffle([...new Set(cards.filter(keep).map(value))], rand);
+  return [...new Set([...values(pool.first), ...values(pool.rest)])].filter((v): v is string => !!v && v !== not).slice(0, n);
+}
+
 /** Show card[ask], pick card[answer]; wrong choices are other values of the same field. */
-function recallQuestion(deck: Deck, quiz: Extract<Quiz, { kind: "recall" }>, i: number, n: number, rand: () => number): Question {
+function recallQuestion(deck: Deck, quiz: Extract<Quiz, { kind: "recall" }>, i: number, n: number, rand: () => number, pool: Pool): Question {
   const card = deck.cards[i]!;
   const answer = card[quiz.answer]!;
-  const pool = [...new Set(deck.cards.map((c) => c[quiz.answer]!))].filter((v) => v !== answer);
-  const wrong = shuffle(pool, rand).slice(0, n - 1);
+  const wrong = wrongValues(pool, (c) => c[quiz.answer], answer, n - 1, rand);
   return { prompt: card[quiz.ask]!, answer, choices: shuffle([answer, ...wrong], rand), card: i };
 }
 
@@ -64,7 +79,7 @@ function typeQuestion(deck: Deck, quiz: Extract<Quiz, { kind: "type" }>, i: numb
 }
 
 /** Pick one of the card's tags; wrong choices are cards that surely don't have it. */
-function whichQuestion(deck: Deck, quiz: Extract<Quiz, { kind: "which" }>, i: number, n: number, rand: () => number): Question | null {
+function whichQuestion(deck: Deck, quiz: Extract<Quiz, { kind: "which" }>, i: number, n: number, rand: () => number, pool: Pool): Question | null {
   const card = deck.cards[i]!;
   const tags = parseTags(card[quiz.tags]).yes;
   if (!tags.length) return null;
@@ -74,8 +89,7 @@ function whichQuestion(deck: Deck, quiz: Extract<Quiz, { kind: "which" }>, i: nu
     const t = parseTags(c[quiz.tags]);
     return !t.yes.includes(tag) && !t.maybe.includes(tag);
   };
-  const pool = [...new Set(deck.cards.filter(lacks).map((c) => c[quiz.show]!))].filter((v) => v !== answer);
-  if (!pool.length) return null;
-  const wrong = shuffle(pool, rand).slice(0, n - 1);
+  const wrong = wrongValues(pool, (c) => c[quiz.show], answer, n - 1, rand, lacks);
+  if (!wrong.length) return null;
   return { prompt: tagLabel(deck, tag), answer, choices: shuffle([answer, ...wrong], rand), card: i };
 }

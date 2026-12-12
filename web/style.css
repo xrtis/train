@@ -111,8 +111,27 @@ button.link:hover { text-decoration: underline; }
 .sheet:modal { overscroll-behavior: contain; }
 .sheet::backdrop { background: oklch(0 0 0 / 0.45); overflow: hidden; overscroll-behavior: contain; }
 .sheet h1 { font-size: 1.3rem; }
-.sheet form { display: grid; gap: 1rem; }
-.sheet .start { margin-top: 0.5rem; padding-block: 0.9rem; }
+/* long sheets: they stop at 85% of the screen; the options scroll, the title and the buttons stay */
+.sheet[open] { display: flex; flex-direction: column; max-block-size: 85dvh; overflow: hidden; }
+.sheet form { display: flex; flex-direction: column; flex: 1; min-block-size: 0; }
+.sheet .sheet-body { display: grid; gap: 1.25rem; overflow-y: auto; overscroll-behavior: contain; min-block-size: 0; padding: 0.25rem 0.25rem 1rem; margin-inline: -0.25rem; }
+.sheet .sheet-foot { border-top: 2px solid var(--border); padding-top: 1rem; margin: 0; }
+.sheet .start { inline-size: 100%; padding-block: 0.9rem; }
+/* start sheet: the first N cards (a slider), groups */
+.first-n { display: grid; gap: 0.5rem; font-weight: 700; }
+.first-n[hidden], .groups[hidden] { display: none; }
+.first-n input { inline-size: 100%; block-size: 2.75rem; margin: 0; accent-color: var(--accent); }
+.groups { display: grid; gap: 1.25rem; }
+/* deck page: the slice, when it isn't every card */
+.modes-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin: 1.5rem 0 0.75rem; }
+.modes-head .modes-title { margin: 0; }
+.slice { margin: 0; text-align: right; }
+.slice[hidden] { display: none; }
+.toolbar .explore { flex: 1; min-width: 0; }
+/* every control in a toolbar is 3rem tall: the bar keeps one height from page to page (no shift) */
+.toolbar :is(input, button, .settings-link, .explore a) { box-sizing: border-box; block-size: 3rem; min-block-size: 0; }
+.toolbar .explore a { display: inline-grid; place-items: center; padding-block: 0; }
+.sheet-sub { margin: -0.5rem 0 0.75rem; }
 /* slides up when it opens (entry only: closing is instant) */
 .sheet[open] {
   @media (prefers-reduced-motion: no-preference) {
@@ -226,6 +245,8 @@ input[type="search"]:focus-visible { outline: 3px solid var(--accent); outline-o
   /* room to scroll the last rows out from under it; focused elements too */
   main:has(.toolbar) { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
   html:has(.toolbar) { scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  .explore { flex-wrap: nowrap; }
+  .explore a { flex: 1; padding-inline: 0.5rem; }
 }
 select { font: inherit; color: inherit; background: var(--field); border: 2px solid var(--border); border-radius: 0.8rem; padding: 0.55rem 0.7rem; }
 select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -353,30 +374,32 @@ button.icon-button { position: relative; flex: none; display: grid; place-items:
   border-radius: 999px; background: var(--accent); color: var(--bg); font-size: 0.75rem; font-weight: 800; line-height: 1.3rem; text-align: center;
 }
 /* options one per row, full width */
-.filters .tags { display: grid; grid-template-columns: 1fr; margin: 0; }
+.sheet .tags { display: grid; grid-template-columns: 1fr; margin: 0; }
 /* finger-sized rows: the whole row toggles */
-.filters .chip { justify-content: start; gap: 0.75rem; min-block-size: 3.25rem; padding: 0.5rem 1rem; border-radius: var(--radius); font-size: 1.05rem; }
-.filters .chip input { inline-size: 1.35rem; block-size: 1.35rem; }
-.filters .tags:not(.unfolded) .extra:not(:has(:checked)) { display: none; }
-.filters .more { justify-self: start; min-block-size: 2.75rem; padding-inline: 0.25rem; }
-/* long lists: the sheet stops at 85% of the screen, the options scroll, the title and buttons stay */
-.sheet.filters[open] { display: flex; flex-direction: column; max-block-size: 85dvh; overflow: hidden; }
-.filters form { display: flex; flex-direction: column; gap: 0; flex: 1; min-block-size: 0; }
-.filters .sheet-body { display: grid; gap: 1.25rem; overflow-y: auto; overscroll-behavior: contain; min-block-size: 0; padding: 0.25rem 0.25rem 1rem; margin-inline: -0.25rem; }
-.filters .row { border-top: 2px solid var(--border); padding-top: 1rem; }
-.filters .chip .muted { margin-left: auto; }
-.sort-row { display: grid; gap: 0.4rem; font-weight: 700; }
-.sort-row select { min-block-size: 3.25rem; font-size: 1.05rem; font-weight: 700; }
-/* our own arrow, clear of the border (appearance: none keeps the phone's native picker) */
-.select { display: grid; align-items: center; }
+.sheet .chip { justify-content: start; gap: 0.75rem; min-block-size: 3.25rem; padding: 0.5rem 1rem; border-radius: var(--radius); font-size: 1.05rem; }
+.sheet .chip input { inline-size: 1.35rem; block-size: 1.35rem; }
+.sheet .tags:not(.unfolded) .extra:not(:has(:checked)) { display: none; }
+.sheet .more { justify-self: start; min-block-size: 2.75rem; padding-inline: 0.25rem; }
+.sheet .chip .muted { margin-left: auto; }
+/* the Cards sheet's Order: a native select (the phone's own picker), with our own arrow, 3D like the buttons */
+.order-row { display: grid; gap: 0.4rem; font-weight: 700; }
+.order-row select { min-block-size: 3.25rem; font-size: 1.05rem; font-weight: 700; }
+.select { display: grid; align-items: center; margin-bottom: var(--lip); }
 .select > select, .select::after { grid-area: 1 / 1; }
-.select > select { appearance: none; padding-inline: 1rem 3rem; }
+.select > select {
+  appearance: none; padding-inline: 1rem 3rem;
+  background: var(--card); border-radius: var(--radius); box-shadow: 0 var(--lip) 0 var(--border);
+}
+.select > select:hover { background: var(--hover); }
+.select > select:active { translate: 0 var(--lip); box-shadow: none; }
 .select::after {
   content: ""; justify-self: end; margin-inline-end: 1.15rem; pointer-events: none;
   inline-size: 0.55rem; block-size: 0.55rem; border: solid var(--muted); border-width: 0 0.18rem 0.18rem 0;
   rotate: 45deg; translate: 0 -25%;
 }
-.filters .row { margin: 0; display: grid; grid-template-columns: auto 1fr; }
+.select:has(> select:active)::after { translate: 0 calc(var(--lip) - 25%); }
+/* Reset + Done · N cards */
+.sheet-foot.two { display: grid; grid-template-columns: auto 1fr; gap: 0.5rem; }
 .badge { position: absolute; top: 0.45rem; right: 0.45rem; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--ko); border: 2px solid var(--bg); }
 
 /* settings: sync, deck source */
