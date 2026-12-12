@@ -528,31 +528,61 @@ function play(deck: Deck, quiz: Quiz, questions: Question[]) {
   const progress = h("span", { class: "visually-hidden" });
   const quizBar = h("header", { class: "top-bar quiz-bar" }, quit, bar, progress);
 
+  // The screen is built once and updated in place, question after question. Typed rounds keep one
+  // text field focused throughout, so a phone's keyboard stays open from the first question to the last.
+  const typed = quiz.kind === "type";
+  const prompt = h("div", { class: quiz.kind === "which" ? "prompt which" : "prompt" });
+  const credit = h("p", { class: "credit muted" });
+  const choices = h("div", { class: "choices" });
+  const feedback = h("div", { class: "feedback" });
+  feedback.setAttribute("aria-live", "polite");
+  const input = h("input", { type: "text", autocomplete: "off", spellcheck: false });
+  input.setAttribute("autocapitalize", "off");
+  input.setAttribute("aria-label", `Type the ${typed ? fieldName(deck, quiz.answer) : "answer"}`);
+  const submit = h("button", { type: "submit", class: "primary" });
+  // a tap on it must not take the focus (and the keyboard) away from the field
+  submit.onmousedown = (e) => e.preventDefault();
+  const form = h("form", { class: "typed" }, input, submit);
+  let answered = false;
+  // once answered, the field ignores typing but keeps the focus (disabling it would close the keyboard)
+  input.addEventListener("beforeinput", (e) => answered && e.preventDefault());
+
+  show(
+    quizBar,
+    h(
+      "div",
+      { class: "quiz" },
+      quiz.kind !== "which" && h("p", { class: "question" }, `${typed ? "Type the" : "Which"} ${fieldName(deck, quiz.answer)}?`),
+      prompt,
+      // image credits (e.g. PhyloPic licenses require attribution); only shown under a picture prompt
+      credit,
+      // the answers and the feedback below (at the bottom of the screen on phones)
+      h("div", { class: "answers" }, typed ? form : choices, feedback),
+    ),
+  );
+
   const next = () => {
     if (i >= questions.length) return results(deck, quiz, questions.length, missed);
     const q = questions[i]!;
     bar.value = i;
     progress.textContent = `Question ${i + 1} of ${questions.length}, ${i - missed.length} right so far`;
-    let answered = false;
+    answered = false;
 
-    const feedback = h("div", { class: "feedback" });
-    feedback.setAttribute("aria-live", "polite");
+    prompt.replaceChildren(quiz.kind === "which" ? `Which one ${q.prompt}?` : value(q.prompt));
+    const by = quiz.kind !== "which" && isSvg(q.prompt) ? deck.cards[q.card]?.credit : undefined;
+    credit.textContent = by ? `Image: ${by}` : "";
+    credit.hidden = !by;
+    feedback.replaceChildren();
     const buttons = q.choices.map((choice, n) => {
       const b = h("button", {}, h("kbd", {}, keyLabel(n)), value(choice));
       b.onclick = () => pick(choice);
       return b;
     });
-
-    // typed questions: a text field instead of choices
-    const input = h("input", { type: "text", autocomplete: "off", spellcheck: false });
-    input.setAttribute("autocapitalize", "off");
-    input.setAttribute("aria-label", `Type the ${quiz.kind === "type" ? fieldName(deck, quiz.answer) : "answer"}`);
-    const submit = h("button", { type: "submit", class: "primary" }, "Check");
-    const form = h("form", { class: "typed" }, input, submit);
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      if (input.value.trim()) pick(input.value);
-    };
+    choices.className = buttons.length > 4 ? "choices many" : "choices";
+    choices.replaceChildren(...buttons);
+    input.value = "";
+    form.className = "typed";
+    submit.textContent = "Check";
 
     let advanced = false;
     const advance = () => {
@@ -561,11 +591,16 @@ function play(deck: Deck, quiz: Quiz, questions: Question[]) {
       i++;
       next();
     };
+    // Enter on the keyboard or the button: check, then (once answered) go on
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (answered) advance();
+      else if (input.value.trim()) pick(input.value);
+    };
     const pick = (choice: string) => {
       if (answered) return;
       answered = true;
-      const right = quiz.kind === "type" ? isCorrect(q, choice) : choice === q.answer;
-      input.disabled = submit.disabled = true;
+      const right = typed ? isCorrect(q, choice) : choice === q.answer;
       form.classList.add(right ? "ok" : "ko");
       buttons.forEach((b, n) => {
         b.disabled = true;
@@ -575,6 +610,10 @@ function play(deck: Deck, quiz: Quiz, questions: Question[]) {
       if (right) {
         feedback.replaceChildren(h("span", { class: "ok" }, "✓ Correct"));
         setTimeout(advance, 700);
+      } else if (typed) {
+        missed.push(q);
+        feedback.replaceChildren(h("span", { class: "ko" }, "✗ It was ", value(q.answer)));
+        submit.textContent = "Next ↵";
       } else {
         missed.push(q);
         const cont = h("button", { class: "primary" }, "Next ↵");
@@ -585,29 +624,14 @@ function play(deck: Deck, quiz: Quiz, questions: Question[]) {
     };
 
     onKey = (e) => {
+      if (typed) return; // the form handles Enter
       const n = q.choices.findIndex((_, k) => keyLabel(k) === e.key);
       if (!answered && n >= 0) pick(q.choices[n]!);
       else if (answered && e.key === "Enter" && document.activeElement?.tagName !== "BUTTON") advance();
     };
-
-    // the question on top; the answers and the feedback below (at the bottom of the screen on phones)
-    show(
-      quizBar,
-      h(
-        "div",
-        { class: "quiz" },
-        quiz.kind !== "which" && h("p", { class: "question" }, `${quiz.kind === "type" ? "Type the" : "Which"} ${fieldName(deck, quiz.answer)}?`),
-        quiz.kind === "which"
-          ? h("div", { class: "prompt which" }, `Which one ${q.prompt}?`)
-          : h("div", { class: "prompt" }, value(q.prompt)),
-        // image credits (e.g. PhyloPic licenses require attribution); only shown under a picture prompt
-        quiz.kind !== "which" && deck.cards[q.card]?.credit && isSvg(q.prompt) ? h("p", { class: "credit muted" }, `Image: ${deck.cards[q.card]!.credit}`) : "",
-        h("div", { class: "answers" }, quiz.kind === "type" ? form : h("div", { class: buttons.length > 4 ? "choices many" : "choices" }, ...buttons), feedback),
-      ),
-    );
-    if (quiz.kind === "type") input.focus();
   };
   next();
+  if (typed) input.focus();
 }
 
 /** One card as in browse: picture, the card's heading (id) as title, the other visible fields as a list. */
