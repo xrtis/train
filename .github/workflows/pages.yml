@@ -1,5 +1,5 @@
-# On every push to main: check the decks and the code (bun test), then publish the app
-# (dist/, without decks) to GitHub Pages. The app reads the decks from the repo with a token.
+# On every push to main: test and type-check, then publish the app (dist/) to GitHub Pages.
+# One-time setup: repo Settings → Pages → Source: GitHub Actions. The decks live in another repo.
 name: Test and publish
 on:
   push:
@@ -19,13 +19,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun test
       - run: bunx tsc --noEmit
       - run: bun run build
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
   deploy:
@@ -36,4 +36,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
