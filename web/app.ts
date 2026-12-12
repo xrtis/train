@@ -1,0 +1,674 @@
+import { fieldName, fieldType, isHidden, isImageUrl, isSvg, parseDecks, parseTags, type Deck, type DeckSet, type Quiz } from "../src/deck.ts";
+import { sortable, sortedBy, valuesInOrder } from "../src/fields.ts";
+import { buildRound, isCorrect, type Question } from "../src/quiz.ts";
+import { buildTree, type TreeNode } from "../src/tree.ts";
+import { formatSpan, formatYear, layoutTimeline, ticks } from "../src/timeline.ts";
+import { carousel } from "./carousel.ts";
+import { cachedFiles, forget, getSource, lastSync, sync, type GitHubSource } from "./github.ts";
+import { ancestors, folderName, folderOf, listFolder, type Folder } from "../src/folders.ts";
+
+const app = document.getElementById("app")!;
+const SIZES = [10, 20, 50, 0]; // 0 = whole deck
+const CHOICES = [4, 6, 8, 10];
+let roundSize = 10;
+let nChoices = 4;
+let deckFilter = ""; // home filter text, kept while navigating
+let folder = ""; // folder shown on home ("" = decks/)
+const newRound = (deck: Deck, quiz: Quiz, cards?: number[]) =>
+  buildRound(deck, quiz, cards ? { cards, nChoices } : { size: roundSize, nChoices });
+// keys 1–9 pick choices 1–9, 0 picks the 10th
+const keyLabel = (n: number) => String((n + 1) % 10);
+let decks: Deck[] = [];
+let deckErrors: string[] = []; // decks that couldn't be read, one message each
+let syncMessage = ""; // GitHub sync in progress or failed ("" = fine)
+let onHome = false; // re-render home when a background sync brings new decks
+let onKey: ((e: KeyboardEvent) => void) | null = null;
+
+document.addEventListener("keydown", (e) => onKey?.(e));
+
+// --- tiny DOM helper -------------------------------------------------------
+type Child = Node | string | null | undefined | false;
+function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> & { class?: string } = {},
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  const { class: cls, ...rest } = props;
+  if (cls) el.className = cls;
+  Object.assign(el, rest);
+  for (const c of children) if (c) el.append(c);
+  return el;
+}
+const show = (...nodes: Child[]) => {
+  onHome = false;
+  app.replaceChildren(...nodes.filter((n): n is Node | string => !!n));
+};
+
+/** Render a field value: inline SVG, picture link, emoji (flags), or plain text. */
+function value(v: string): Node {
+  // Inline SVG goes through a data: URL in an <img>, so deck content can never run scripts.
+  if (isSvg(v)) return h("img", { src: `data:image/svg+xml,${encodeURIComponent(v)}`, alt: "" });
+  if (isImageUrl(v)) return h("img", { src: v, alt: "", loading: "lazy", class: "photo" });
+  if (isEmoji(v)) return h("span", { class: "emoji" }, v);
+  return document.createTextNode(v);
+}
+// Small outline icons (24×24, stroke = currentColor), built as SVG elements.
+const FOLDER_ICON = "M3 7.5A1.5 1.5 0 0 1 4.5 6h4.4l2 2h8.6A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z";
+const CHEVRON_ICON = "M9.5 6.5 15 12l-5.5 5.5";
+function icon(d: string, cls: string): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", cls);
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(NS, "path");
+  path.setAttribute("d", d);
+  svg.append(path);
+  return svg;
+}
+
+/** "history/france" → "France" (folder names are shown capitalised). */
+const folderTitle = (path: string) => {
+  const name = folderName(path);
+  return name.charAt(0).toUpperCase() + name.slice(1);
+};
+const isEmoji = (v: string) => /^\p{Extended_Pictographic}|^\p{Regional_Indicator}/u.test(v);
+const isVisual = (v: string) => isSvg(v) || isImageUrl(v) || isEmoji(v);
+const label = (deck: Deck, q: Quiz) => {
+  const name = (f: string) => fieldName(deck, f);
+  return q.kind === "recall" ? `${name(q.ask)} → ${name(q.answer)}` : q.kind === "type" ? `${name(q.ask)} → type the ${name(q.answer)}` : `Which one…? (${name(q.show)})`;
+};
+
+// --- screens ---------------------------------------------------------------
+/** A folder of decks: breadcrumb, sub-folders, its decks. Filtering searches every folder. */
+function home(path = folder) {
+  onKey = null;
+  folder = path;
+
+  const deckButton = (deck: Deck, withPath: boolean) => {
+    const name = h("span", {}, deck.title);
+    if (withPath && folderOf(deck.id)) name.append(" ", h("span", { class: "path muted" }, folderOf(deck.id)));
+    const b = h("button", {}, name, h("span", { class: "count muted" }, String(deck.cards.length)));
+    b.onclick = () => deckPage(deck);
+    return b;
+  };
+  const folderButton = (f: Folder) => {
+    const b = h(
+      "button",
+      { class: "folder" },
+      h("span", { class: "folder-name" }, icon(FOLDER_ICON, "folder-icon"), folderTitle(f.path)),
+      h("span", { class: "count muted" }, `${f.decks} ${f.decks === 1 ? "deck" : "decks"}`),
+      icon(CHEVRON_ICON, "chevron"),
+    );
+    b.onclick = () => home(f.path);
+    return b;
+  };
+
+  const list = h("nav", { class: "deck-list" });
+  list.setAttribute("aria-label", "Decks");
+  const empty = h("p", { class: "muted", textContent: "No deck matches." });
+  const search = h("input", { type: "search", placeholder: "Filter all decks…", autocomplete: "off", value: deckFilter });
+  search.setAttribute("aria-label", "Filter all decks");
+  const render = () => {
+    deckFilter = search.value;
+    const q = deckFilter.trim().toLowerCase();
+    if (q) {
+      // search everywhere, showing each match's folder
+      list.replaceChildren(...decks.filter((d) => `${d.title} ${d.id}`.toLowerCase().includes(q)).map((d) => deckButton(d, true)));
+    } else {
+      const here = listFolder(decks, folder);
+      list.replaceChildren(...here.folders.map(folderButton), ...here.decks.map((d) => deckButton(d, false)));
+    }
+    empty.hidden = list.childElementCount > 0;
+  };
+  search.oninput = render;
+  render();
+
+  let heading: Child = h("h1", {}, "Pick a deck");
+  if (folder) {
+    const crumbs = h("nav", { class: "crumbs" });
+    crumbs.setAttribute("aria-label", "Folders");
+    for (const [i, p] of ["", ...ancestors(folder)].entries()) {
+      const b = h("button", { class: "link" }, i ? folderTitle(p) : "Decks");
+      b.onclick = () => home(p);
+      crumbs.append(b, " / ");
+    }
+    heading = h("header", {}, crumbs, h("h1", {}, folderTitle(folder)));
+  }
+  show(heading, search, list, empty, sourceFooter());
+  onHome = true;
+}
+
+// --- where decks come from -------------------------------------------------------------------
+// A GitHub repo, kept on the device and synced in the background; the setup page until there is one.
+
+function setDecks(set: DeckSet) {
+  decks = set.decks;
+  deckErrors = set.errors;
+}
+
+async function start() {
+  if (!getSource()) return sourcePage();
+  const files = await cachedFiles();
+  if (files.length) {
+    setDecks(parseDecks(files));
+    home();
+    void syncNow();
+  } else {
+    show(h("p", { class: "muted" }, "Downloading decks…"));
+    await syncNow();
+    home();
+  }
+}
+
+/** Fetch what changed in the GitHub repo; re-render home if it's showing. */
+async function syncNow() {
+  const src = getSource();
+  if (!src) return;
+  syncMessage = "Syncing…";
+  if (onHome) home();
+  try {
+    const { files, changed } = await sync(src);
+    if (changed || !decks.length) setDecks(parseDecks(files));
+    syncMessage = "";
+  } catch (e) {
+    syncMessage = (e as Error).message;
+  }
+  if (onHome) home();
+}
+
+const timeAgo = (ms: number) => {
+  const min = Math.round((Date.now() - ms) / 60000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  if (min < 48 * 60) return `${Math.round(min / 60)} h ago`;
+  return `${Math.round(min / 60 / 24)} days ago`;
+};
+
+/** Home footer: broken decks, where decks come from, Sync and Deck source buttons. */
+function sourceFooter() {
+  const src = getSource();
+  const settings = h("button", { class: "link" }, "Deck source");
+  settings.onclick = () => sourcePage();
+  const syncButton = src && h("button", { class: "link" }, "Sync");
+  if (syncButton) {
+    syncButton.disabled = syncMessage === "Syncing…";
+    syncButton.onclick = () => void syncNow();
+  }
+  const synced = lastSync();
+  const status = src ? syncMessage || `${src.repo}${src.folder ? `/${src.folder}` : ""} · synced ${synced ? timeAgo(synced) : "never"}` : "";
+  const line = h("p", { class: "muted source-line" }, h("span", { role: "status" }, status), syncButton, settings);
+  const errors =
+    deckErrors.length > 0 &&
+    h(
+      "details",
+      { class: "deck-errors" },
+      h("summary", {}, `⚠ ${deckErrors.length} ${deckErrors.length === 1 ? "deck" : "decks"} couldn't be read`),
+      h("ul", {}, ...deckErrors.map((e) => h("li", {}, e))),
+    );
+  return h("footer", { class: "source" }, errors, line);
+}
+
+/** Set up the GitHub repo the decks come from (fine-grained token, read-only). */
+function sourcePage() {
+  onKey = null;
+  const src = getSource();
+  const input = (props: Partial<HTMLInputElement>) =>
+    h("input", { autocomplete: "off", autocapitalize: "off", spellcheck: false, ...props });
+  const repo = input({ name: "repo", required: true, placeholder: "owner/name", pattern: "[\\w.\\-]+/[\\w.\\-]+", value: src?.repo ?? "" });
+  const branch = input({ name: "branch", placeholder: "default branch", value: src?.branch ?? "" });
+  const dir = input({ name: "folder", placeholder: "whole repo", value: src?.folder ?? "" });
+  // a secret like a password: password managers may keep it
+  const token = input({ name: "token", type: "password", required: true, placeholder: "github_pat_…", value: src?.token ?? "", autocomplete: "current-password" });
+  const field = (label: string, el: HTMLInputElement, hint: string) => {
+    const hintEl = h("small", { class: "muted", id: `${el.name}-hint` }, hint);
+    el.setAttribute("aria-describedby", hintEl.id);
+    return h("label", { class: "field" }, h("span", {}, label), el, hintEl);
+  };
+  const status = h("p", { class: "form-status", role: "status" });
+  const save = h("button", { class: "primary", type: "submit" }, "Save and download decks");
+  const form = h(
+    "form",
+    { class: "source-form", method: "post" }, // never GET: the token must not end up in a URL
+    field("Repository", repo, "owner/name, e.g. jane/brain"),
+    field("Branch", branch, "empty: the repo's default branch"),
+    field("Folder", dir, "where the .md decks are; empty: the whole repo"),
+    field("Token", token, "fine-grained, read-only; it stays on this device"),
+    save,
+    status,
+  );
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const next: GitHubSource = { repo: repo.value, branch: branch.value, folder: dir.value, token: token.value };
+    save.disabled = true;
+    status.textContent = "Downloading decks…";
+    try {
+      const { files } = await sync(next); // saves the source only if it works
+      setDecks(parseDecks(files));
+      syncMessage = "";
+      home("");
+    } catch (err) {
+      status.textContent = (err as Error).message;
+      save.disabled = false;
+    }
+  };
+
+  const tokenLink = h("a", { href: "https://github.com/settings/personal-access-tokens/new", target: "_blank", rel: "noopener" }, "create a fine-grained token");
+  const help = h(
+    "ol",
+    { class: "muted help" },
+    h("li", {}, "On GitHub, ", tokenLink, "."),
+    h("li", {}, "Repository access: Only select repositories → your decks repo."),
+    h("li", {}, "Permissions → Repository → Contents: Read-only. Pick an expiry date."),
+    h("li", {}, "Paste it below. Each .md file under the folder is a deck (README.md files are skipped)."),
+  );
+  let back: Child = null;
+  if (decks.length || src) {
+    back = h("button", {}, "← Decks");
+    (back as HTMLButtonElement).onclick = () => home();
+  }
+  let forgetButton: Child = null;
+  if (src) {
+    forgetButton = h("button", {}, "Forget the token and the downloaded decks");
+    (forgetButton as HTMLButtonElement).onclick = async () => {
+      await forget();
+      decks = [];
+      deckErrors = [];
+      syncMessage = "";
+      await start();
+    };
+  }
+  show(h("div", { class: "browse-bar" }, back, h("h1", {}, "Deck source")), help, form, forgetButton);
+  if (!src) repo.focus();
+}
+
+/** One deck: views to explore it (browse, tree, timeline), then quiz (round settings + modes). */
+function deckPage(deck: Deck) {
+  onKey = null;
+  const options = (text: string, values: number[], current: number, set: (n: number) => void) => {
+    const row = h("div", { class: "sizes" }, h("span", { class: "muted" }, text));
+    for (const n of values) {
+      const b = h("button", { textContent: n ? String(n) : "All", className: n === current ? "primary" : "" });
+      b.onclick = () => {
+        set(n);
+        deckPage(deck);
+      };
+      row.append(b);
+    }
+    return row;
+  };
+
+  const views = h("nav", { class: "stack" });
+  views.setAttribute("aria-label", `Explore ${deck.title}`);
+  const view = (text: string, open: (d: Deck) => void) => {
+    const b = h("button", {}, text);
+    b.onclick = () => open(deck);
+    views.append(b);
+  };
+  view("Browse", browse);
+  if (deck.tree) view("Family tree", familyTree);
+  if (deck.timeline) view("Timeline", timeline);
+
+  const modes = h("div", { class: "stack" });
+  for (const quiz of deck.quizzes) {
+    const b = h("button", {}, label(deck, quiz));
+    b.onclick = () => play(deck, quiz, newRound(deck, quiz));
+    modes.append(b);
+  }
+  const parent = folderOf(deck.id);
+  const back = h("button", {}, `← ${parent ? folderTitle(parent) : "Decks"}`);
+  back.onclick = () => home(parent);
+
+  show(
+    h("header", { class: "browse-bar" }, back, h("h1", {}, deck.title, " ", h("span", { class: "count muted" }, String(deck.cards.length)))),
+    h("h2", { class: "modes-title" }, "Explore"),
+    views,
+    h("h2", { class: "modes-title" }, "Quiz"),
+    h(
+      "div",
+      { class: "settings" },
+      options("Questions per round:", SIZES, roundSize, (n) => (roundSize = n)),
+      // typed quizzes have no choices
+      deck.quizzes.some((q) => q.kind !== "type") && options("Choices per question:", CHOICES, nChoices, (n) => (nChoices = n)),
+    ),
+    modes,
+  );
+}
+
+function play(deck: Deck, quiz: Quiz, questions: Question[]) {
+  const missed: Question[] = [];
+  let i = 0;
+  // top bar: leave the round (back to the deck page) and the score so far
+  const back = h("button", {}, `← ${deck.title}`);
+  back.onclick = () => deckPage(deck);
+  const progress = h("span", { class: "progress muted" });
+
+  const next = () => {
+    if (i >= questions.length) return results(deck, quiz, questions.length, missed);
+    const q = questions[i]!;
+    progress.textContent = `${i + 1} / ${questions.length} · ${i - missed.length} ✓`;
+    let answered = false;
+
+    const feedback = h("div", { class: "feedback" });
+    feedback.setAttribute("aria-live", "polite");
+    const buttons = q.choices.map((choice, n) => {
+      const b = h("button", {}, h("kbd", {}, keyLabel(n)), value(choice));
+      b.onclick = () => pick(choice);
+      return b;
+    });
+
+    // typed questions: a text field instead of choices
+    const input = h("input", { type: "text", autocomplete: "off", spellcheck: false });
+    input.setAttribute("autocapitalize", "off");
+    input.setAttribute("aria-label", `Type the ${quiz.kind === "type" ? fieldName(deck, quiz.answer) : "answer"}`);
+    const submit = h("button", { type: "submit", class: "primary" }, "Check");
+    const form = h("form", { class: "typed" }, input, submit);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (input.value.trim()) pick(input.value);
+    };
+
+    let advanced = false;
+    const advance = () => {
+      if (advanced) return;
+      advanced = true;
+      i++;
+      next();
+    };
+    const pick = (choice: string) => {
+      if (answered) return;
+      answered = true;
+      const right = quiz.kind === "type" ? isCorrect(q, choice) : choice === q.answer;
+      input.disabled = submit.disabled = true;
+      form.classList.add(right ? "ok" : "ko");
+      buttons.forEach((b, n) => {
+        b.disabled = true;
+        if (q.choices[n] === q.answer) b.classList.add("ok");
+        else if (q.choices[n] === choice) b.classList.add("ko");
+      });
+      if (right) {
+        feedback.replaceChildren(h("span", { class: "ok" }, "✓ Correct"));
+        setTimeout(advance, 700);
+      } else {
+        missed.push(q);
+        const cont = h("button", { class: "primary" }, "Next ↵");
+        cont.onclick = advance;
+        feedback.replaceChildren(h("span", { class: "ko" }, "✗ It was ", value(q.answer)), cont);
+        cont.focus();
+      }
+    };
+
+    onKey = (e) => {
+      const n = q.choices.findIndex((_, k) => keyLabel(k) === e.key);
+      if (!answered && n >= 0) pick(q.choices[n]!);
+      else if (answered && e.key === "Enter" && document.activeElement?.tagName !== "BUTTON") advance();
+    };
+
+    show(
+      h("div", { class: "browse-bar" }, back, progress),
+      quiz.kind !== "which" && h("p", { class: "question" }, `${quiz.kind === "type" ? "Type the" : "Which"} ${fieldName(deck, quiz.answer)}?`),
+      quiz.kind === "which"
+        ? h("div", { class: "prompt which" }, `Which one ${q.prompt}?`)
+        : h("div", { class: "prompt" }, value(q.prompt)),
+      quiz.kind === "type" ? form : h("div", { class: buttons.length > 4 ? "choices many" : "choices" }, ...buttons),
+      feedback,
+      // image credits (e.g. PhyloPic licenses require attribution); only shown under a picture prompt
+      quiz.kind !== "which" && deck.cards[q.card]?.credit && isSvg(q.prompt) ? h("p", { class: "credit muted" }, `Image: ${deck.cards[q.card]!.credit}`) : "",
+    );
+    if (quiz.kind === "type") input.focus();
+  };
+  next();
+}
+
+/** One card as in browse: picture, the card's heading (id) as title, the other visible fields as a list. */
+function cardView(deck: Deck, card: Record<string, string>) {
+  const fields = Object.entries(card).filter(([k]) => k !== "id" && !isHidden(deck, k));
+  const picture = fields.find(([k, v]) => ["svg", "image"].includes(fieldType(deck, k)) || isVisual(v));
+  const rest = fields.filter((f) => f !== picture);
+  const el = h(
+    "article",
+    { class: "card" },
+    picture && value(picture[1]),
+    h("h3", {}, card.id ?? ""),
+    rest.length > 0 && h("dl", {}, ...rest.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
+    card.credit && h("small", { class: "muted" }, card.credit),
+  );
+  return { el, text: [card.id, ...rest.map(([, v]) => v)].join(" ").toLowerCase() };
+}
+
+/**
+ * Every card of a deck, as a grid, or full screen one at a time (a swipeable carousel): picture first,
+ * then the heading, the rest as a list. Field types (deck header "fields:") drive it: hidden
+ * fields are left out, any field but svg/tags can sort, and category and tags fields get filter chips.
+ */
+function browse(deck: Deck) {
+  onKey = null;
+  const back = h("button", {}, `← ${deck.title}`);
+  back.onclick = () => deckPage(deck);
+  const search = h("input", { type: "search", placeholder: "Filter…", autocomplete: "off" });
+  search.setAttribute("aria-label", `Filter ${deck.title}`);
+  const count = h("span", { class: "muted" });
+  count.setAttribute("aria-live", "polite");
+
+  const names = [...new Set(deck.cards.flatMap((c) => Object.keys(c)))].filter((f) => !isHidden(deck, f));
+  const ofType = (t: string) => names.filter((f) => fieldType(deck, f) === t);
+
+  const cards = deck.cards.map((card) => ({ card, ...cardView(deck, card) }));
+
+  // chips: category fields (a card matches if its value is one of the checked ones) and
+  // tags fields (a card matches if it surely has every checked tag; "cross?" is unsure)
+  type Chips = { field: string; kind: "category" | "tags"; boxes: HTMLInputElement[] };
+  const chipSets: Chips[] = [];
+  const chipFieldsets = [...ofType("category"), ...ofType("tags")].map((field) => {
+    const kind = fieldType(deck, field) as Chips["kind"];
+    const counts = new Map<string, number>();
+    if (kind === "category") for (const v of valuesInOrder(deck.cards, field)) counts.set(v, 0);
+    for (const c of deck.cards) {
+      const vs = kind === "category" ? (c[field] ? [c[field]] : []) : parseTags(c[field]).yes;
+      for (const v of vs) counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+    // categories in deck order; tags by how common they are
+    const entries = kind === "category" ? [...counts] : [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const boxes = entries.map(([v]) => h("input", { type: "checkbox", value: v }));
+    chipSets.push({ field, kind, boxes });
+    return h(
+      "fieldset",
+      { class: "tags" },
+      h("legend", { class: "muted" }, fieldName(deck, field)),
+      ...entries.map(([v, n], i) => h("label", { class: "chip" }, boxes[i]!, `${v} `, h("span", { class: "muted" }, String(n)))),
+    );
+  });
+  const matches = (card: Record<string, string>) =>
+    chipSets.every(({ field, kind, boxes }) => {
+      const wanted = boxes.filter((b) => b.checked).map((b) => b.value);
+      if (!wanted.length) return true;
+      if (kind === "category") return wanted.includes(card[field] ?? "");
+      const has = new Set(parseTags(card[field]).yes);
+      return wanted.every((t) => has.has(t));
+    });
+
+  // sort: deck order, or any sortable field (periods by date, numbers numerically, categories in deck order)
+  const sortFields = names.filter((f) => sortable(fieldType(deck, f)));
+  const sort = h("select", {}, h("option", { value: "" }, "Deck order"), ...sortFields.map((f) => h("option", { value: f }, fieldName(deck, f))));
+  sort.setAttribute("aria-label", "Sort cards");
+  // the grid holds every card (filtered ones hidden); a card opens the full-screen carousel on it
+  const grid = h("div", { class: "cards" });
+  for (const c of cards) c.el.tabIndex = 0;
+  let idx: number[] = [];
+  const order = () => {
+    const f = sort.value;
+    idx = f ? sortedBy(deck.cards, f, fieldType(deck, f)) : deck.cards.map((_, i) => i);
+    grid.replaceChildren(...idx.map((i) => cards[i]!.el));
+  };
+  sort.onchange = order;
+  order();
+
+  // carousel: a modal <dialog> filling the screen (Esc, the back gesture or ✕ close it), showing
+  // copies of the cards the grid shows, in the grid's order
+  const title = h("h1", { id: "carousel-title" }, deck.title);
+  const close = h("button", { class: "carousel-close" }, "✕");
+  close.setAttribute("aria-label", "Close");
+  const slides = carousel(deck.title, "Card", [title], [h("form", { method: "dialog" }, close)]);
+  const dialog = h("dialog", { class: "carousel-dialog" }, slides.el);
+  dialog.setAttribute("aria-labelledby", title.id);
+  let inCarousel: HTMLElement[] = []; // grid cards behind the slides
+  const open = (at?: HTMLElement) => {
+    inCarousel = idx.map((i) => cards[i]!.el).filter((el) => !el.hidden);
+    if (!inCarousel.length) return;
+    const copies = inCarousel.map((el) => {
+      const copy = el.cloneNode(true) as HTMLElement;
+      copy.removeAttribute("tabindex");
+      return copy;
+    });
+    dialog.showModal();
+    slides.set(copies, at ? inCarousel.indexOf(at) : 0);
+    slides.track.focus(); // arrow keys scroll it, screen readers land on it
+  };
+  // back in the grid, on the card last seen
+  dialog.addEventListener("close", () => inCarousel[slides.index()]?.focus());
+  // ← → step from anywhere in the dialog (the focused track scrolls natively)
+  dialog.addEventListener("keydown", (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || slides.track.contains(e.target as Node)) return;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      slides.go(e.key === "ArrowLeft" ? -1 : 1);
+    }
+  });
+  const carouselButton = h("button", {}, "Carousel");
+  carouselButton.onclick = () => open();
+  grid.addEventListener("click", (e) => {
+    const el = (e.target as Element).closest<HTMLElement>(".card");
+    if (el) open(el);
+  });
+  grid.addEventListener("keydown", (e) => {
+    const el = e.target as HTMLElement;
+    if ((e.key === "Enter" || e.key === " ") && el.classList.contains("card")) {
+      e.preventDefault();
+      open(el);
+    }
+  });
+
+  const filter = () => {
+    const q = search.value.trim().toLowerCase();
+    let shown = 0;
+    for (const c of cards) {
+      c.el.hidden = (!!q && !c.text.includes(q)) || !matches(c.card);
+      if (!c.el.hidden) shown++;
+    }
+    count.textContent = shown < cards.length ? `${shown} / ${cards.length} cards` : `${cards.length} cards`;
+  };
+  search.oninput = filter;
+  for (const fs of chipFieldsets) fs.onchange = filter;
+  filter();
+
+  show(
+    h("div", { class: "browse-bar" }, back, h("h1", {}, deck.title), count),
+    h("div", { class: "browse-tools" }, search, sortFields.length > 0 && h("label", { class: "sort muted" }, "Sort ", sort), carouselButton),
+    ...chipFieldsets,
+    grid,
+    dialog,
+  );
+  search.focus();
+}
+
+/** Genealogy of a deck with a `tree:` header, as an indented tree (children in deck order). */
+function familyTree(deck: Deck) {
+  onKey = null;
+  const back = h("button", {}, `← ${deck.title}`);
+  back.onclick = () => deckPage(deck);
+  const { node, parent } = deck.tree!;
+  // details: the deck's quizzed fields, besides the name and the parent (e.g. règne, royaume)
+  const details = [...new Set(deck.quizzes.flatMap((q) => (q.kind === "which" ? [] : [q.ask, q.answer])))].filter(
+    (f) => f !== node && f !== parent,
+  );
+  const person = (n: TreeNode): HTMLLIElement => {
+    const card = n.card === undefined ? undefined : deck.cards[n.card]!;
+    const info = card ? details.map((f) => card[f]).filter((v): v is string => !!v && !isVisual(v)) : [];
+    return h(
+      "li",
+      {},
+      h("span", { class: card ? "person" : "person outside" }, h("strong", {}, n.name), info.length > 0 && h("span", { class: "muted" }, info.join(" · "))),
+      n.children.length > 0 && h("ul", {}, ...n.children.map(person)),
+    );
+  };
+  show(h("div", { class: "browse-bar" }, back, h("h1", {}, deck.title)), h("ul", { class: "tree" }, ...buildTree(deck).map(person)));
+}
+
+/** "Fresque": one lane per group (e.g. realm), one bar per card, on a shared year axis. */
+function timeline(deck: Deck) {
+  onKey = null;
+  const back = h("button", {}, `← ${deck.title}`);
+  back.onclick = () => deckPage(deck);
+  const t = layoutTimeline(deck);
+  if (!t) return show(h("p", {}, "No dates to show."));
+  const pxYear = Math.max(4, Math.min(40, 1100 / Math.max(1, t.end - t.start)));
+  const x = (year: number) => `${(year - t.start) * pxYear}px`;
+  const year = (y: number) => formatYear(y, t.unit);
+
+  const lanes = t.lanes.map((lane) =>
+    h(
+      "section",
+      { class: "lane" },
+      lane.name && h("h2", {}, lane.name),
+      ...lane.bars.map((bar) => {
+        // the name, then its dates, starting on the bar
+        const dates = h("small", { class: "muted" }, formatSpan({ ...bar, unit: t.unit }));
+        const b = h("button", { type: "button", class: "bar" }, h("span", {}, bar.label, " ", dates));
+        b.onclick = () => openCard(b, bar.card);
+        b.style.left = x(bar.start);
+        b.style.width = `${Math.max(4, (bar.end - bar.start) * pxYear)}px`;
+        return h("div", { class: "lane-row" }, b);
+      }),
+    ),
+  ).map((el, i) => (el.style.setProperty("--hue", String((i * 137.5 + 30) % 360)), el));
+
+  // clicking a bar shows its card in a popover under it (Esc or a click elsewhere closes it)
+  const pop = h("div", { class: "card-pop" });
+  pop.setAttribute("popover", "auto");
+  let shown = -1;
+  const openCard = (bar: HTMLButtonElement, card: number) => {
+    const open = pop.matches(":popover-open");
+    if (open) pop.hidePopover();
+    if (open && shown === card) return; // second click on the same bar closes it
+    shown = card;
+    pop.replaceChildren(cardView(deck, deck.cards[card]!).el);
+    // source: the bar is the popover's anchor (CSS position-area) and gets focus back on close
+    pop.showPopover({ source: bar } as ShowPopoverOptions);
+  };
+
+  const grid = ticks(t, Math.round(((t.end - t.start) * pxYear) / 110)).map((y) => {
+    const el = h("div", { class: "tick" }, h("span", {}, year(y)));
+    el.style.left = x(y);
+    return el;
+  });
+  const inner = h("div", { class: "timeline-inner" }, ...grid, ...lanes);
+  inner.style.width = `${(t.end - t.start) * pxYear + 260}px`; // room for the last labels and dates
+  show(h("div", { class: "browse-bar" }, back, h("h1", {}, deck.title)), h("div", { class: "timeline" }, inner), pop);
+}
+
+function results(deck: Deck, quiz: Quiz, total: number, missed: Question[]) {
+  onKey = null;
+  const score = total - missed.length;
+  const again = h("button", { class: "primary" }, "New round");
+  again.onclick = () => play(deck, quiz, newRound(deck, quiz));
+  const retry = h("button", {}, `Retry ${missed.length} missed`);
+  retry.onclick = () => play(deck, quiz, newRound(deck, quiz, [...new Set(missed.map((m) => m.card))]));
+  const back = h("button", {}, deck.title);
+  back.onclick = () => deckPage(deck);
+
+  show(
+    h("h1", {}, `${score} / ${total} ${score === total ? "🎉" : ""}`),
+    h("p", { class: "muted" }, `${deck.title} · ${label(deck, quiz)}`),
+    h("div", { class: "row" }, again, missed.length > 0 && retry, back),
+    missed.length > 0 && h("h2", { class: "missed-title" }, "Missed"),
+    h("ul", { class: "missed" }, ...missed.map((m) => h("li", {}, quiz.kind !== "which" ? value(m.prompt) : `${m.prompt}:`, "→", value(m.answer)))),
+  );
+  again.focus();
+}
+
+// Offline and installable once built for hosting (scripts/build.ts defines __PWA__); not in bun dev.
+declare const __PWA__: boolean | undefined;
+if (typeof __PWA__ !== "undefined" && __PWA__ && "serviceWorker" in navigator) void navigator.serviceWorker.register("./sw.js");
+
+void start();
