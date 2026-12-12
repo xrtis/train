@@ -678,7 +678,7 @@ function browse(deck: Deck) {
   const sortFields = names.filter((f) => sortable(fieldType(deck, f)));
   // one row however many fields: the phone's own picker lists them
   const sort = h("select", {}, h("option", { value: "" }, "Deck order"), ...sortFields.map((f) => h("option", { value: f }, fieldName(deck, f))));
-  const sortSet = sortFields.length > 0 && h("label", { class: "sort-row" }, h("span", { class: "muted" }, "Sort by"), sort);
+  const sortSet = sortFields.length > 0 && h("label", { class: "sort-row" }, h("span", { class: "muted" }, "Sort by"), h("span", { class: "select" }, sort));
   const sortField = () => sort.value;
   // the grid holds every card (filtered ones hidden); a card opens the full-screen carousel on it
   const grid = h("div", { class: "cards" });

@@ -365,6 +365,15 @@ button.icon-button { position: relative; flex: none; display: grid; place-items:
 .filters .chip .muted { margin-left: auto; }
 .sort-row { display: grid; gap: 0.4rem; font-weight: 700; }
 .sort-row select { min-block-size: 3.25rem; font-size: 1.05rem; font-weight: 700; }
+/* our own arrow, clear of the border (appearance: none keeps the phone's native picker) */
+.select { display: grid; align-items: center; }
+.select > select, .select::after { grid-area: 1 / 1; }
+.select > select { appearance: none; padding-inline: 1rem 3rem; }
+.select::after {
+  content: ""; justify-self: end; margin-inline-end: 1.15rem; pointer-events: none;
+  inline-size: 0.55rem; block-size: 0.55rem; border: solid var(--muted); border-width: 0 0.18rem 0.18rem 0;
+  rotate: 45deg; translate: 0 -25%;
+}
 .filters .row { margin: 0; display: grid; grid-template-columns: auto 1fr; }
 .badge { position: absolute; top: 0.45rem; right: 0.45rem; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--ko); border: 2px solid var(--bg); }
 
