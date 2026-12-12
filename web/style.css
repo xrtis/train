@@ -392,8 +392,10 @@ button.icon-button { position: relative; flex: none; display: grid; place-items:
 .sheet .more { justify-self: start; min-block-size: 2.75rem; padding-inline: 0.25rem; }
 .sheet .chip .muted { margin-left: auto; }
 /* the Cards sheet's Order: a native select (the phone's own picker), with our own arrow, 3D like the buttons */
-.order-row { display: grid; gap: 0.4rem; font-weight: 700; }
-.order-row select { min-block-size: 3.25rem; font-size: 1.05rem; font-weight: 700; }
+/* a labelled dropdown (sheets: Order; From and To, side by side) */
+.select-row { display: grid; gap: 0.4rem; font-weight: 700; min-inline-size: 0; }
+.select-row select { min-block-size: 3.25rem; font-size: 1.05rem; font-weight: 700; min-inline-size: 0; text-overflow: ellipsis; }
+.pair-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 0.75rem; }
 .select { display: grid; align-items: center; margin-bottom: var(--lip); }
 .select > select, .select::after { grid-area: 1 / 1; }
 .select > select {

@@ -2,17 +2,21 @@
 //
 //   ---
 //   title: Carolingiens
-//   heading: nom                  how the app names the card heading, field "id" (default "name")
+//   heading: nom                  the card heading's name, used as a field name below (default "name")
 //   icon: https://…/crown.png     optional, shown on home: emoji, inline SVG or link (default: the
 //                                 deck's first picture, else its initial)
-//   questions:                    one per quiz mode: show field "from", answer with field "to"
-//     - { from: id, to: règne }     type: select (default) = pick among choices
-//     - { from: id, to: word, type: input }   type the answer
-//     - { from: has, to: image }    from a tags field: "Which one has <tag>?", pick the card
+//   questions:                    one per quiz: show a field of "from", answer with one of "to" (lists:
+//                                 the learner picks, or "Any": a random one per question)
+//     - { from: [nom], to: [règne] }   type: select (default) = pick among choices
+//     - { from: [nom], to: [règne, royaume, père] }
+//     - { from: [English, français, 한국어], to: [English, français, 한국어] }   any two of them
+//     - { from: [letter], to: [word], type: input }   type the answer
+//     - { from: [flag], to: [country], type: [select, input] }   either; the first is the default
+//     - { from: [has], to: [image] }   from a tags field: "Which one has <tag>?", pick the card
 //   tags:                         optional wording for a tag (default: "has <tag>")
 //     horns: had horns
-//   tree: { node: id, parent: père }   family tree: cards linked by "père" naming another card's id
-//   timeline: { date: règne, label: id, group: royaume }   group optional; dates: "800",
+//   tree: { node: nom, parent: père }   family tree: cards linked by "père" naming another card
+//   timeline: { date: règne, label: nom, group: royaume }   group optional; dates: "800",
 //                                 "768–814", "-221–-206" (BC) or "251.9–247 Ma"
 //   fields:                       field types: text (default), number, period, category, tags, svg,
 //     règne: period               image; "hidden" = not shown when browsing, never quizzed
@@ -20,7 +24,7 @@
 //     credit: hidden
 //   ---
 //
-//   ## Triceratops                a card: the heading is its "id" field, unique in the deck
+//   ## Triceratops                a card: the heading (its "heading:" field), unique in the deck
 //   image: <svg …>…</svg>         then "key: value" lines: inline SVG (single line), link, emoji or text
 //   has: horns, frill, feathers?  comma-separated tags; "?" = unsure, never used as a wrong choice
 //
@@ -34,15 +38,41 @@ export { isImageUrl, isSvg } from "./fields.ts";
 
 export type Card = Record<string, string>;
 
-export type Quiz =
+// Inside the app the card heading is field "id"; the deck file calls it by its heading name.
+
+export type AnswerType = "select" | "input";
+
+/** A quiz from the header: show one of `from`, answer with one of `to`, in one of the `types`
+ * (the learner picks; the first of each is the default). */
+export interface Quiz {
+  from: string[];
+  to: string[];
+  types: AnswerType[];
+}
+
+/** One way of asking, once from, to and type are picked. */
+export type Ask =
   | { kind: "recall"; ask: string; answer: string }
   | { kind: "type"; ask: string; answer: string }
   | { kind: "which"; show: string; tags: string };
 
+/** The ask for a pick: from a tags field = "Which one has <tag>?"; else show `from`, answer `to`. */
+export function askOf(deck: Deck, from: string, to: string, type: AnswerType): Ask {
+  if (fieldType(deck, from) === "tags") return { kind: "which", show: to, tags: from };
+  return { kind: type === "input" ? "type" : "recall", ask: from, answer: to };
+}
+
+/** Can a pair be typed? Not from tags, nor to a picture. */
+export const typeable = (deck: Deck, from: string, to: string) =>
+  fieldType(deck, from) !== "tags" && !["svg", "image", "tags"].includes(fieldType(deck, to));
+
+/** The from → to pairs of a quiz (never a field to itself). */
+export const quizPairs = (quiz: Quiz): [string, string][] => quiz.from.flatMap((f) => quiz.to.filter((t) => t !== f).map((t): [string, string] => [f, t]));
+
 export interface Deck {
   id: string;
   title: string;
-  /** How the app names the card heading, field "id" ("nom", "country"…). */
+  /** The card heading's name ("nom", "country"…); field "id" in the app. */
   heading: string;
   /** Home icon from the header: emoji, inline SVG or picture link. */
   icon?: string;
@@ -152,6 +182,29 @@ function readHeader(id: string, yaml: string) {
       if (!Array.isArray(v)) throw new DeckError(`${id}: ${key} must be a list ("- { … }" lines)`);
       return v.map((x) => object(key, x, required, optional));
     },
+    /** A list of { key: text or list of texts }, with the `required` keys and maybe some `optional` ones;
+     * the `listOnly` keys must be lists. */
+    lists: (key: string, required: string[], optional: string[] = [], listOnly: string[] = []): Record<string, string[]>[] => {
+      const v = h[key];
+      if (v == null) return [];
+      if (!Array.isArray(v)) throw new DeckError(`${id}: ${key} must be a list ("- { … }" lines)`);
+      const shape = `{ ${[...required.map((k) => `${k}: …`), ...optional.map((k) => `${k}?: …`)].join(", ")} }`;
+      return v.map((x) => {
+        if (typeof x !== "object" || x === null || Array.isArray(x)) throw new DeckError(`${id}: ${key} must be ${shape}, got ${JSON.stringify(x)}`);
+        const o = x as Record<string, unknown>;
+        for (const k of Object.keys(o)) if (![...required, ...optional].includes(k)) throw new DeckError(`${id}: ${key}: unknown key "${k}", expected ${shape}`);
+        for (const k of required) if (o[k] == null) throw new DeckError(`${id}: ${key} is missing "${k}", expected ${shape}`);
+        const out: Record<string, string[]> = {};
+        for (const [k, val] of Object.entries(o)) {
+          if (val == null) continue;
+          if (listOnly.includes(k) && !Array.isArray(val)) throw new DeckError(`${id}: ${key} ${k} must be a list: [${String(val)}]`);
+          const list = Array.isArray(val) ? val : [val];
+          if (!list.length) throw new DeckError(`${id}: ${key} ${k} is an empty list`);
+          out[k] = list.map((t) => text(`${key} ${k}`, t));
+        }
+        return out;
+      });
+    },
     map: (key: string): [string, string][] => {
       const v = h[key];
       if (v == null) return [];
@@ -168,30 +221,45 @@ export function parseDeck(id: string, text: string): Deck {
 
   const title = header.text("title") ?? id;
   const heading = header.text("heading") ?? "name";
+  // a field named in the header: the heading by its name is field "id" inside the app
+  const ref = (name: string, where: string) => {
+    if (name === heading) return "id";
+    if (name === "id") throw new DeckError(`${id}: ${where}: write the heading's name, "${heading}", not "id"`);
+    return name;
+  };
   const icon = header.text("icon");
   const tagLabels: Record<string, string> = Object.fromEntries(header.map("tags"));
   const t = header.object("tree", ["node", "parent"]);
-  const tree: Deck["tree"] = t && { node: t.node!, parent: t.parent! };
+  const tree: Deck["tree"] = t && { node: ref(t.node!, "tree"), parent: ref(t.parent!, "tree") };
   const l = header.object("timeline", ["date", "label"], ["group"]);
-  const timeline: Deck["timeline"] = l && { period: l.date!, label: l.label!, group: l.group };
+  const timeline: Deck["timeline"] = l && { period: ref(l.date!, "timeline"), label: ref(l.label!, "timeline"), group: l.group && ref(l.group, "timeline") };
   const fields: Record<string, Field> = {};
-  for (const [name, value] of header.map("fields")) {
+  for (const [field, value] of header.map("fields")) {
+    const name = ref(field, "fields");
     const words = value.split(/\s+/).filter(Boolean);
     const hidden = words.includes("hidden");
     const types = words.filter((w) => w !== "hidden");
     const type = (types[0] ?? "text") as FieldType;
     if (types.length > 1 || !FIELD_TYPES.includes(type) || (!types.length && !hidden))
-      throw new DeckError(`${id}: field ${name} must be "<type> [hidden]" or "hidden", type one of ${FIELD_TYPES.join(", ")}`);
+      throw new DeckError(`${id}: field ${field} must be "<type> [hidden]" or "hidden", type one of ${FIELD_TYPES.join(", ")}`);
     fields[name] = { type, hidden };
   }
-  // questions: from a tags field = "Which one has <tag>?" (pick the card); else show "from", answer "to"
-  const quizzes = header.objects("questions", ["from", "to"], ["type"]).map(({ from, to, type = "select" }): Quiz => {
-    if (type !== "select" && type !== "input") throw new DeckError(`${id}: question ${from} → ${to}: type must be select or input, not "${type}"`);
-    if (fields[from!]?.type === "tags") {
-      if (type === "input") throw new DeckError(`${id}: question ${from} → ${to}: a question from tags can't be typed`);
-      return { kind: "which", show: to!, tags: from! };
-    }
-    return { kind: type === "input" ? "type" : "recall", ask: from!, answer: to! };
+  // questions: lists of fields to show and to answer with, and ways to answer; the learner picks
+  const typeOf = (name: string) => fields[name]?.type ?? "text";
+  const quizzes = header.lists("questions", ["from", "to"], ["type"], ["from", "to"]).map((q): Quiz => {
+    const what = `question ${q.from!.join(", ")} → ${q.to!.join(", ")}`;
+    const from = q.from!.map((f) => ref(f, what));
+    const to = q.to!.map((f) => ref(f, what));
+    const types = q.type ?? ["select"];
+    for (const type of types) if (type !== "select" && type !== "input") throw new DeckError(`${id}: ${what}: type must be select or input, not "${type}"`);
+    const quiz: Quiz = { from, to, types: [...new Set(types)] as AnswerType[] };
+    const pairs = quizPairs(quiz);
+    if (!pairs.length) throw new DeckError(`${id}: ${what}: needs a "to" field other than "from"`);
+    if (quiz.types.length === 1 && quiz.types[0] === "input")
+      for (const [f, to] of pairs)
+        if (typeOf(f) === "tags" || ["svg", "image", "tags"].includes(typeOf(to)))
+          throw new DeckError(`${id}: ${what}: ${typeOf(f) === "tags" ? "a question from tags" : `a ${typeOf(to)} answer`} can't be typed`);
+    return quiz;
   });
   if (quizzes.length === 0) throw new DeckError(`${id}: header needs at least one item in "questions:"`);
   // the timeline date field is a period; a declaration must agree
@@ -201,8 +269,7 @@ export function parseDeck(id: string, text: string): Deck {
     fields[timeline.period] ??= { type: "period", hidden: false };
   }
   for (const q of quizzes)
-    for (const f of q.kind === "which" ? [q.show] : [q.ask, q.answer])
-      if (fields[f]?.hidden) throw new DeckError(`${id}: hidden field "${f}" can't be quizzed`);
+    for (const f of [...q.from, ...q.to]) if (fields[f]?.hidden) throw new DeckError(`${id}: hidden field "${f}" can't be quizzed`);
 
   // cards: "## heading" (the id), then "key: value" lines
   const cards: Card[] = [];
@@ -220,12 +287,13 @@ export function parseDeck(id: string, text: string): Deck {
     }
     if (!current) throw new DeckError(`${where}: expected a "## " card heading, got "${line.slice(0, 60)}"`);
     const [key, value] = parseLine(line, where);
-    if (key === "id") throw new DeckError(`${where}: "id" is the card heading, not a field line`);
+    if (key === "id" || key === heading) throw new DeckError(`${where}: "${key}" is the card heading ("## …"), not a field line`);
     if (key in current) throw new DeckError(`${where}: duplicate field "${key}"`);
     current[key] = value;
   });
 
-  const required = quizzes.flatMap((q) => (q.kind === "which" ? [q.show] : [q.ask, q.answer]));
+  // every card has the fields quizzes show or answer with, except tags (a card may have none)
+  const required = quizzes.flatMap((q) => [...q.from, ...q.to]).filter((f) => typeOf(f) !== "tags");
   if (tree) required.push(tree.node);
   if (timeline) required.push(timeline.period, timeline.label);
   for (const c of cards) {

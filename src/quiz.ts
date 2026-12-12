@@ -1,4 +1,4 @@
-import { parseTags, tagLabel, type Card, type Deck, type Quiz } from "./deck.ts";
+import { parseTags, tagLabel, type Ask, type Card, type Deck } from "./deck.ts";
 
 export interface Question {
   /** What is shown: a field value (recall) or a tag wording like "has a star" (which). */
@@ -8,6 +8,8 @@ export interface Question {
   answer: string;
   /** Card the question is about (index in deck.cards), used to retry missed cards. */
   card: number;
+  /** How it is asked (a round may mix them: "Any" from or to). */
+  ask: Ask;
 }
 
 /** Lowercase, no accents, "&" read as "and", letters and digits only: "X-ray" → "xray". */
@@ -36,16 +38,23 @@ export function shuffle<T>(items: T[], rand = Math.random): T[] {
 
 const pickOne = <T>(items: T[], rand: () => number) => items[Math.floor(rand() * items.length)]!;
 
-export function buildRound(deck: Deck, quiz: Quiz, opts: RoundOptions = {}): Question[] {
+/** A round: one question per card (shuffled, up to `size`), each asked one of the `asks` ways (at random). */
+export function buildRound(deck: Deck, asks: Ask | Ask[], opts: RoundOptions = {}): Question[] {
   const { size, nChoices = 4, rand = Math.random } = opts;
+  const ways = Array.isArray(asks) ? asks : [asks];
   const indexes = opts.cards ?? deck.cards.map((_, i) => i);
-  const make = { recall: recallQuestion, type: typeQuestion, which: whichQuestion }[quiz.kind];
   const pool = poolOf(deck, opts.pool);
   const questions: Question[] = [];
   for (const i of shuffle(indexes, rand)) {
     if (size && questions.length >= size) break;
-    const q = make(deck, quiz as never, i, nChoices, rand, pool);
-    if (q) questions.push(q);
+    // a way that works for this card (a "which" needs a tag it has)
+    for (const ask of shuffle(ways, rand)) {
+      const q = ask.kind === "recall" ? recallQuestion(deck, ask, i, nChoices, rand, pool) : ask.kind === "type" ? typeQuestion(deck, ask, i) : whichQuestion(deck, ask, i, nChoices, rand, pool);
+      if (q) {
+        questions.push(q);
+        break;
+      }
+    }
   }
   return questions;
 }
@@ -65,31 +74,33 @@ function wrongValues(pool: Pool, value: (c: Card) => string | undefined, not: st
 }
 
 /** Show card[ask], pick card[answer]; wrong choices are other values of the same field. */
-function recallQuestion(deck: Deck, quiz: Extract<Quiz, { kind: "recall" }>, i: number, n: number, rand: () => number, pool: Pool): Question {
+function recallQuestion(deck: Deck, ask: Extract<Ask, { kind: "recall" }>, i: number, n: number, rand: () => number, pool: Pool): Question | null {
   const card = deck.cards[i]!;
-  const answer = card[quiz.answer]!;
-  const wrong = wrongValues(pool, (c) => c[quiz.answer], answer, n - 1, rand);
-  return { prompt: card[quiz.ask]!, answer, choices: shuffle([answer, ...wrong], rand), card: i };
+  const answer = card[ask.answer];
+  if (!card[ask.ask] || !answer) return null;
+  const wrong = wrongValues(pool, (c) => c[ask.answer], answer, n - 1, rand);
+  return { prompt: card[ask.ask]!, answer, choices: shuffle([answer, ...wrong], rand), card: i, ask };
 }
 
 /** Show card[ask], type card[answer]. */
-function typeQuestion(deck: Deck, quiz: Extract<Quiz, { kind: "type" }>, i: number): Question {
+function typeQuestion(deck: Deck, ask: Extract<Ask, { kind: "type" }>, i: number): Question | null {
   const card = deck.cards[i]!;
-  return { prompt: card[quiz.ask]!, answer: card[quiz.answer]!, choices: [], card: i };
+  if (!card[ask.ask] || !card[ask.answer]) return null;
+  return { prompt: card[ask.ask]!, answer: card[ask.answer]!, choices: [], card: i, ask };
 }
 
 /** Pick one of the card's tags; wrong choices are cards that surely don't have it. */
-function whichQuestion(deck: Deck, quiz: Extract<Quiz, { kind: "which" }>, i: number, n: number, rand: () => number, pool: Pool): Question | null {
+function whichQuestion(deck: Deck, ask: Extract<Ask, { kind: "which" }>, i: number, n: number, rand: () => number, pool: Pool): Question | null {
   const card = deck.cards[i]!;
-  const tags = parseTags(card[quiz.tags]).yes;
+  const tags = parseTags(card[ask.tags]).yes;
   if (!tags.length) return null;
   const tag = pickOne(tags, rand);
-  const answer = card[quiz.show]!;
+  const answer = card[ask.show]!;
   const lacks = (c: Card) => {
-    const t = parseTags(c[quiz.tags]);
+    const t = parseTags(c[ask.tags]);
     return !t.yes.includes(tag) && !t.maybe.includes(tag);
   };
-  const wrong = wrongValues(pool, (c) => c[quiz.show], answer, n - 1, rand, lacks);
+  const wrong = wrongValues(pool, (c) => c[ask.show], answer, n - 1, rand, lacks);
   if (!wrong.length) return null;
-  return { prompt: tagLabel(deck, tag), answer, choices: shuffle([answer, ...wrong], rand), card: i };
+  return { prompt: tagLabel(deck, tag), answer, choices: shuffle([answer, ...wrong], rand), card: i, ask };
 }

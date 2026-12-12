@@ -43,10 +43,10 @@ It reads well in any Markdown preview (GitHub, editors).
 ```md
 ---
 title: Dinosaurs
-questions:                   # one per quiz mode: show "from", answer with "to"
-  - { from: image, to: id }  # show the picture, pick the right card heading
-  - { from: image, to: period }
-  - { from: has, to: image } # from a tags field: "Which one had horns?" -> pick the picture
+questions:                   # one per quiz: show "from", answer with "to"
+  - { from: [image], to: [name, period] }  # show the picture, pick its name (or its period: you choose)
+  - { from: [name], to: [period], type: [select, input] }  # pick or type: you choose
+  - { from: [has], to: [image] } # from a tags field: "Which one had horns?" -> pick the picture
 tags:
   horns: had horns           # wording for a tag (default: "has <tag>")
 fields:                      # field types (optional; default text)
@@ -67,25 +67,31 @@ image: <svg …>…</svg>
 has: feathers?
 ```
 
-- **Cards**: a `## heading`, then `key: value` lines. The heading is the card's `id` field: unique
-  in the deck, and how quizzes, `tree:` and `timeline:` refer to it (`{ from: id, to: règne }`). Field names are
+- **Cards**: a `## heading`, then `key: value` lines. The heading is unique in the deck; the header
+  calls it by its `heading:` name (default `name`): `{ from: [nom], to: [règne] }`. Field names are
   free-form; each card needs the fields its deck's quizzes use. Any other fields are kept as notes.
 - **Header** (YAML; `#` starts a comment). `title:`, then at least one question:
-  - `heading: <name>`: how the app calls the card heading in questions and labels ("Which nom?",
-    "Nom → Règne"). Default `name`.
+  - `heading: <name>`: the card heading's name, in the header (`from: [nom]`) and in questions and
+    labels ("Which nom?", "Nom → Règne"). Default `name`.
   - `icon: <emoji | <svg…> | https://…>`: the deck's tile on home. Default: its first picture, else
     its initial.
-  - `questions:` list of quiz modes, `{ from: A, to: B, type: select | input }` (or the same keys
-    in block style, one per line). Each shows field A and asks for field B:
+  - `questions:` list of quizzes, `{ from: [A], to: [B], type: select | input }` (or the same keys
+    in block style, one per line). Each shows field A and asks for field B. `from` and `to` are
+    always lists; with several fields the start sheet has From and To to choose them (the first is the
+    default), and "Any": a random field per question. A field is never asked for itself, so the same
+    list on both sides quizzes between any two of them:
+    `{ from: [English, français, español], to: [English, français, español] }`.
     - `type: select` (default): pick the right value among 4.
     - `type: input`: type it. Case, spaces, punctuation and accents are ignored ("xray" = "X-ray"), and "&" reads as "and".
+      Not for a picture answer.
     - `from` a `tags` field: ask "Which one has <tag>?" and pick, among 4 cards shown by field
       B, the one with that tag. Can't be `input`.
+    - `type: [select, input]`: either, chosen on the start sheet (the first is the default).
   - `tags:` map of `<tag>: <wording>`: optional wording for a tag in questions.
   - `tree: { node: <name field>, parent: <parent field> }`: adds a "Family tree" view, linking each card to the card
-    named in its parent field (e.g. `tree: { node: id, parent: père }`). Parents that are not cards show as roots.
+    named in its parent field (e.g. `tree: { node: nom, parent: père }`). Parents that are not cards show as roots.
   - `timeline: { date: <field>, label: <field>, group: <field> }` (group optional): adds a "Timeline" view (fresque):
-    one bar per card, one lane per group value (e.g. `timeline: { date: règne, label: id, group: royaume }`). One row per
+    one bar per card, one lane per group value (e.g. `timeline: { date: règne, label: nom, group: royaume }`). One row per
     card, by start date. Dates are a year (`800`) or a period (`768–814`, `-` also works);
     negative years are BC. Geological dates count back in millions of years, oldest first:
     `251.9–247 Ma` (decimals allowed); a field can't mix both. Every card must have one.

@@ -1,15 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { DeckError, fieldName, fieldType, isHidden, isImageUrl, parseDeck, parseDecks, parseTags, isSvg } from "./deck.ts";
+import { askOf, DeckError, fieldName, fieldType, isHidden, isImageUrl, parseDeck, parseDecks, parseTags, isSvg, quizPairs, typeable, type Deck } from "./deck.ts";
 import { sortedBy, valuesInOrder } from "./fields.ts";
 import { buildRound, isCorrect } from "./quiz.ts";
 import { buildTree, type TreeNode } from "./tree.ts";
 import { ancestors, folderOf, listFolder } from "./folders.ts";
 import { layoutTimeline, parsePeriod, ticks } from "./timeline.ts";
 
+/** A quiz's first way of asking: its first from, to and type. */
+const firstAsk = (deck: Deck, n = 0) => {
+  const q = deck.quizzes[n]!;
+  const [from, to] = quizPairs(q)[0]!;
+  return askOf(deck, from, to, q.types[0]!);
+};
+
 const SAMPLE = `---
 # a comment
 title: Test
-questions: [{ from: id, to: b }]
+questions: [{ from: [name], to: [b] }]
 ---
 
 ## 1
@@ -27,7 +34,7 @@ describe("parseDeck", () => {
   test("parses the YAML header and the cards; the heading is the card's id", () => {
     const d = parseDeck("t", SAMPLE);
     expect(d.title).toBe("Test");
-    expect(d.quizzes).toEqual([{ kind: "recall", ask: "id", answer: "b" }]);
+    expect(d.quizzes).toEqual([{ from: ["id"], to: ["b"], types: ["select"] }]);
     expect(d.cards).toHaveLength(3);
     expect(d.cards[1]).toEqual({ id: "2", b: "two", extra: "ignored by quiz" });
   });
@@ -37,58 +44,92 @@ describe("parseDeck", () => {
     expect(parseDeck("t", SAMPLE.replace("title: Test", "title: Test\nicon: https://x/crown.png")).icon).toBe("https://x/crown.png");
   });
 
-  test("questions: from, to, type select (default) or input, flow or block style; heading names the id", () => {
+  test("questions: from, to, type select (default) or input, flow or block style; the heading by its name", () => {
     expect(fieldName(parseDeck("t", SAMPLE), "id")).toBe("name");
     const d = parseDeck(
       "t",
-      "---\nheading: nom\nquestions:\n  - { from: id, to: b }\n  - { from: b, to: id, type: select }\n  - from: id\n    to: c\n    type: input\n---\n## A\nb: 1\nc: 2",
+      "---\nheading: nom\nquestions:\n  - { from: [nom], to: [b] }\n  - { from: [b], to: [nom], type: select }\n  - from: [nom]\n    to: [c]\n    type: input\n---\n## A\nb: 1\nc: 2",
     );
     expect(d.quizzes).toEqual([
-      { kind: "recall", ask: "id", answer: "b" },
-      { kind: "recall", ask: "b", answer: "id" },
-      { kind: "type", ask: "id", answer: "c" },
+      { from: ["id"], to: ["b"], types: ["select"] },
+      { from: ["b"], to: ["id"], types: ["select"] },
+      { from: ["id"], to: ["c"], types: ["input"] },
     ]);
+    expect(askOf(d, "id", "c", "input")).toEqual({ kind: "type", ask: "id", answer: "c" });
+    expect(askOf(d, "b", "id", "select")).toEqual({ kind: "recall", ask: "b", answer: "id" });
     expect([fieldName(d, "id"), fieldName(d, "b")]).toEqual(["nom", "b"]);
   });
 
   test("keeps colons inside values and headings", () => {
-    const d = parseDeck("t", "---\nquestions: [{ from: id, to: b }]\n---\n## Pocahontas : Une légende indienne\nb: 10:30");
+    const d = parseDeck("t", "---\nquestions: [{ from: [name], to: [b] }]\n---\n## Pocahontas : Une légende indienne\nb: 10:30");
     expect(d.cards[0]).toEqual({ id: "Pocahontas : Une légende indienne", b: "10:30" });
   });
 
   test.each([
     ["no header", "## A\nb: 1"],
-    ["unclosed header", "---\nquestions: [{ from: id, to: b }]\n## A\nb: 1"],
-    ["invalid YAML", "---\nquestions: [{ from: id, to: b }\n---\n## A\nb: 1"],
+    ["unclosed header", "---\nquestions: [{ from: [name], to: [b] }]\n## A\nb: 1"],
+    ["invalid YAML", "---\nquestions: [{ from: [name], to: [b] }\n---\n## A\nb: 1"],
     ["the old quiz: key", "---\nquiz: [[id, b]]\n---\n## A\nb: 1"],
     ["a question as text", "---\nquestions: [id -> b]\n---\n## A\nb: 1"],
-    ["one question, not a list", "---\nquestions: { from: id, to: b }\n---\n## A\nb: 1"],
-    ["a question without to", "---\nquestions: [{ from: id }]\n---\n## A\nb: 1"],
-    ["a question with an unknown key", "---\nquestions: [{ from: id, to: b, ask: x }]\n---\n## A\nb: 1"],
-    ["a question type other than select/input", "---\nquestions: [{ from: id, to: b, type: typed }]\n---\n## A\nb: 1"],
-    ["tree as a list", "---\nquestions: [{ from: id, to: b }]\ntree: [id, b]\n---\n## A\nb: 1"],
-    ["timeline without label", "---\nquestions: [{ from: id, to: b }]\ntimeline: { date: b }\n---\n## A\nb: 1"],
-    ["unknown header key", "---\nquestions: [{ from: id, to: b }]\nquizz: b -> id\n---\n## A\nb: 1"],
+    ["one question, not a list", "---\nquestions: { from: [name], to: [b] }\n---\n## A\nb: 1"],
+    ["a question without to", "---\nquestions: [{ from: [name] }]\n---\n## A\nb: 1"],
+    ["a question with an unknown key", "---\nquestions: [{ from: [name], to: [b], ask: x }]\n---\n## A\nb: 1"],
+    ["a question type other than select/input", "---\nquestions: [{ from: [name], to: [b], type: typed }]\n---\n## A\nb: 1"],
+    ["tree as a list", "---\nquestions: [{ from: [name], to: [b] }]\ntree: [id, b]\n---\n## A\nb: 1"],
+    ["timeline without label", "---\nquestions: [{ from: [name], to: [b] }]\ntimeline: { date: b }\n---\n## A\nb: 1"],
+    ["unknown header key", "---\nquestions: [{ from: [name], to: [b] }]\nquizz: b -> id\n---\n## A\nb: 1"],
     ["no quiz", "---\ntitle: x\n---\n## A\nb: 1"],
-    ["missing field", "---\nquestions: [{ from: id, to: b }]\n---\n## A"],
-    ["duplicate field", "---\nquestions: [{ from: id, to: b }]\n---\n## A\nb: 1\nb: 2"],
-    ["id as a field line", "---\nquestions: [{ from: id, to: b }]\n---\n## A\nid: B\nb: 1"],
-    ["two cards with one heading", "---\nquestions: [{ from: id, to: b }]\n---\n## A\nb: 1\n\n## A\nb: 2"],
-    ["text before the first card", "---\nquestions: [{ from: id, to: b }]\n---\nb: 1\n## A\nb: 2"],
-    ["not key/value", "---\nquestions: [{ from: id, to: b }]\n---\n## A\nhello"],
+    ["missing field", "---\nquestions: [{ from: [name], to: [b] }]\n---\n## A"],
+    ["duplicate field", "---\nquestions: [{ from: [name], to: [b] }]\n---\n## A\nb: 1\nb: 2"],
+    ["the heading as a field line", "---\nquestions: [{ from: [name], to: [b] }]\n---\n## A\nname: B\nb: 1"],
+    ["a question from and to the same field only", "---\nquestions: [{ from: [b], to: [b] }]\n---\n## A\nb: 1"],
+    ["from as text, not a list", "---\nquestions: [{ from: name, to: [b] }]\n---\n## A\nb: 1"],
+    ["to as text, not a list", "---\nquestions:\n  - from: [name]\n    to: b\n---\n## A\nb: 1"],
+    ["an empty list", "---\nquestions: [{ from: [], to: [b] }]\n---\n## A\nb: 1"],
+    ["id as a field line", "---\nquestions: [{ from: [name], to: [b] }]\n---\n## A\nid: B\nb: 1"],
+    ["two cards with one heading", "---\nquestions: [{ from: [name], to: [b] }]\n---\n## A\nb: 1\n\n## A\nb: 2"],
+    ["text before the first card", "---\nquestions: [{ from: [name], to: [b] }]\n---\nb: 1\n## A\nb: 2"],
+    ["not key/value", "---\nquestions: [{ from: [name], to: [b] }]\n---\n## A\nhello"],
   ])("rejects %s", (_, text) => {
     expect(() => parseDeck("t", text)).toThrow(DeckError);
   });
 
+  test("lists: from, to and type each one field or a list; pairs never ask a field for itself", () => {
+    const d = parseDeck(
+      "t",
+      "---\nheading: English\nquestions:\n  - { from: [English, fr, es], to: [English, fr, es], type: [input, select] }\n  - { from: [English], to: [fr, es] }\n---\n## Hello\nfr: Bonjour\nes: Hola",
+    );
+    expect(d.quizzes[0]).toEqual({ from: ["id", "fr", "es"], to: ["id", "fr", "es"], types: ["input", "select"] });
+    expect(quizPairs(d.quizzes[0]!)).toEqual([["id", "fr"], ["id", "es"], ["fr", "id"], ["fr", "es"], ["es", "id"], ["es", "fr"]]);
+    expect(quizPairs(d.quizzes[1]!)).toEqual([["id", "fr"], ["id", "es"]]);
+    // every field of a list is required on every card
+    expect(() => parseDeck("t", "---\nquestions: [{ from: [name], to: [fr, es] }]\n---\n## Hello\nfr: Bonjour")).toThrow('card "Hello" is missing field "es"');
+  });
+
+  test('"id" is gone: the header names the heading by its name, and says so', () => {
+    expect(() => parseDeck("t", "---\nheading: country\nquestions: [{ from: [id], to: [b] }]\n---\n## A\nb: 1")).toThrow('write the heading\'s name, "country", not "id"');
+    expect(() => parseDeck("t", "---\nquestions: [{ from: [name], to: [b] }]\ntree: { node: id, parent: b }\n---\n## A\nb: 1")).toThrow(/tree: write the heading's name, "name"/);
+    const d = parseDeck("t", "---\nheading: nom\nquestions: [{ from: [nom], to: [père] }]\ntree: { node: nom, parent: père }\ntimeline: { date: règne, label: nom }\n---\n## A\npère: B\nrègne: 800");
+    expect([d.tree, d.timeline]).toEqual([{ node: "id", parent: "père" }, { period: "règne", label: "id", group: undefined }]);
+  });
+
+  test("typing: never a picture answer nor from tags; with both types, typing is offered where it can be", () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><circle cx="1" cy="1" r="1"/></svg>';
+    const card = `## A\nflag: ${svg}`;
+    expect(() => parseDeck("t", `---\nquestions: [{ from: [name], to: [flag], type: input }]\nfields: { flag: svg }\n---\n${card}`)).toThrow(/a svg answer can't be typed/);
+    const d = parseDeck("t", `---\nquestions: [{ from: [name, flag], to: [name, flag], type: [select, input] }]\nfields: { flag: svg }\n---\n${card}`);
+    expect([typeable(d, "flag", "id"), typeable(d, "id", "flag")]).toEqual([true, false]);
+  });
+
   test("errors name the card and the file line", () => {
-    expect(() => parseDeck("t", "---\nquestions: [{ from: id, to: b }]\n---\n\n## A\nb: 1\n\n## B")).toThrow('card "B" is missing field "b"');
-    expect(() => parseDeck("t", "---\nquestions: [{ from: id, to: b }]\n---\n\n## A\nhello")).toThrow("t line 6:");
+    expect(() => parseDeck("t", "---\nquestions: [{ from: [name], to: [b] }]\n---\n\n## A\nb: 1\n\n## B")).toThrow('card "B" is missing field "b"');
+    expect(() => parseDeck("t", "---\nquestions: [{ from: [name], to: [b] }]\n---\n\n## A\nhello")).toThrow("t line 6:");
   });
 });
 
 describe("buildRound", () => {
   const deck = parseDeck("t", SAMPLE);
-  const quiz = deck.quizzes[0]!;
+  const quiz = firstAsk(deck);
 
   test("one question per card, answer always among distinct choices", () => {
     const round = buildRound(deck, quiz, { nChoices: 3 });
@@ -106,6 +147,21 @@ describe("buildRound", () => {
     expect(round[0]!.choices).toHaveLength(3);
   });
 
+  test("several ways of asking (\"Any\"): each question one of them, saying which; choices from its answer field", () => {
+    const d = parseDeck("t", "---\nheading: en\nquestions: [{ from: [en, fr, es], to: [en, fr, es] }]\n---\n## one\nfr: un\nes: uno\n\n## two\nfr: deux\nes: dos\n\n## three\nfr: trois\nes: tres");
+    const asks = quizPairs(d.quizzes[0]!).map(([f, t]) => askOf(d, f, t, "select"));
+    const seen = new Set<string>();
+    for (let n = 0; n < 30; n++)
+      for (const q of buildRound(d, asks)) {
+        if (q.ask.kind !== "recall") throw new Error("recall expected");
+        seen.add(`${q.ask.ask}>${q.ask.answer}`);
+        const card = d.cards[q.card]!;
+        expect([q.prompt, q.answer]).toEqual([card[q.ask.ask]!, card[q.ask.answer]!]);
+        expect(q.choices.every((c) => d.cards.some((k) => k[q.ask.kind === "recall" ? q.ask.answer : ""] === c))).toBe(true);
+      }
+    expect(seen.size).toBe(6);
+  });
+
   test("choice count follows nChoices, capped by the distinct values available", () => {
     expect(buildRound(deck, quiz, { nChoices: 2 })[0]!.choices).toHaveLength(2);
     expect(buildRound(deck, quiz, { nChoices: 10 })[0]!.choices).toHaveLength(3); // only 3 cards
@@ -114,7 +170,7 @@ describe("buildRound", () => {
 
 const WHICH = `---
 questions:
-  - { from: has, to: id }
+  - { from: [has], to: [name] }
 tags:
   star: has a star
 fields:
@@ -134,9 +190,10 @@ has: moon
 
 describe("which questions", () => {
   const deck = parseDeck("w", WHICH);
-  const quiz = deck.quizzes[0]!;
+  const quiz = firstAsk(deck);
 
   test("a question from a tags field asks which card has a tag; tags: words the tags", () => {
+    expect(deck.quizzes[0]).toEqual({ from: ["has"], to: ["id"], types: ["select"] });
     expect(quiz).toEqual({ kind: "which", show: "id", tags: "has" });
     expect(deck.tagLabels).toEqual({ star: "has a star" });
   });
@@ -159,13 +216,13 @@ describe("which questions", () => {
 });
 
 test("inline svg values", () => {
-  const d = parseDeck("s", '---\nquestions: [{ from: image, to: id }]\n---\n## X\nimage: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><circle cx="1" cy="1" r="1"/></svg>');
+  const d = parseDeck("s", '---\nquestions: [{ from: [image], to: [name] }]\n---\n## X\nimage: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><circle cx="1" cy="1" r="1"/></svg>');
   expect(isSvg(d.cards[0]!.image!)).toBe(true);
 });
 
 describe("typed answers", () => {
   const deck = parseDeck("t", `---
-questions: [{ from: id, to: word, type: input }]
+questions: [{ from: [name], to: [word], type: input }]
 ---
 ## A
 word: Alfa
@@ -175,15 +232,15 @@ word: X-ray
 `);
 
   test("parses type lines; questions have no choices", () => {
-    expect(deck.quizzes).toEqual([{ kind: "type", ask: "id", answer: "word" }]);
-    const round = buildRound(deck, deck.quizzes[0]!);
+    expect(deck.quizzes).toEqual([{ from: ["id"], to: ["word"], types: ["input"] }]);
+    const round = buildRound(deck, firstAsk(deck));
     expect(round).toHaveLength(2);
     for (const q of round) expect(q.choices).toEqual([]);
   });
 
   test("accepts the answer, ignoring case, spaces, punctuation and accents", () => {
-    const [a] = buildRound(deck, deck.quizzes[0]!, { cards: [0] });
-    const [x] = buildRound(deck, deck.quizzes[0]!, { cards: [1] });
+    const [a] = buildRound(deck, firstAsk(deck), { cards: [0] });
+    const [x] = buildRound(deck, firstAsk(deck), { cards: [1] });
     for (const typed of ["Alfa", " alfa ", "ALFA", "álfa"]) expect(isCorrect(a!, typed)).toBe(true);
     for (const typed of ["alf", "alpha", "bravo", ""]) expect(isCorrect(a!, typed)).toBe(false);
     const amp = { ...a!, answer: "Trinidad & Tobago" };
@@ -198,8 +255,8 @@ describe("family tree", () => {
 
   test("links cards by parent field; outside ancestors become roots; deck order kept", () => {
     const deck = parseDeck("t", `---
-questions: [{ from: id, to: père }]
-tree: { node: id, parent: père }
+questions: [{ from: [name], to: [père] }]
+tree: { node: name, parent: père }
 ---
 ## B
 père: A
@@ -222,8 +279,8 @@ père: Z
 
   test("a parent loop does not hang and still lists everyone", () => {
     const deck = parseDeck("t", `---
-questions: [{ from: id, to: père }]
-tree: { node: id, parent: père }
+questions: [{ from: [name], to: [père] }]
+tree: { node: name, parent: père }
 ---
 ## A
 père: B
@@ -245,8 +302,8 @@ describe("timeline", () => {
   });
 
   const deck = parseDeck("t", `---
-questions: [{ from: id, to: règne }]
-timeline: { date: règne, label: id, group: royaume }
+questions: [{ from: [name], to: [règne] }]
+timeline: { date: règne, label: name, group: royaume }
 ---
 ## A
 règne: 800–850
@@ -272,7 +329,7 @@ royaume: Y
   });
 
   test("rejects a card whose date is not a period", () => {
-    expect(() => parseDeck("t", "---\nquestions: [{ from: id, to: b }]\ntimeline: { date: b, label: id }\n---\n## x\nb: around 800\n")).toThrow(DeckError);
+    expect(() => parseDeck("t", "---\nquestions: [{ from: [name], to: [b] }]\ntimeline: { date: b, label: name }\n---\n## x\nb: around 800\n")).toThrow(DeckError);
   });
 
   test("ticks: round steps across the span", () => {
@@ -309,7 +366,7 @@ describe("folders", () => {
 });
 
 describe("field types", () => {
-  const deck = (fields: string, cards: string) => parseDeck("t", `---\nquestions: [{ from: id, to: year }]\nfields: {${fields}}\n---\n${cards}`);
+  const deck = (fields: string, cards: string) => parseDeck("t", `---\nquestions: [{ from: [name], to: [year] }]\nfields: {${fields}}\n---\n${cards}`);
   const CARDS = "## B\nyear: 1900\nzone: north\n\n## A\nyear: 1800\nzone: south\n\n## c\nyear: 1850\nzone: north";
 
   test("declared types and hidden; undeclared fields are text", () => {
@@ -322,24 +379,24 @@ describe("field types", () => {
   });
 
   test("the timeline date is a period; a contradicting declaration is an error; tags questions can't be typed", () => {
-    const d = parseDeck("t", "---\nquestions: [{ from: id, to: has }]\ntimeline: { date: when, label: id }\n---\n## A\nhas: x\nwhen: 800");
+    const d = parseDeck("t", "---\nquestions: [{ from: [name], to: [has] }]\ntimeline: { date: when, label: name }\n---\n## A\nhas: x\nwhen: 800");
     expect(fieldType(d, "has")).toBe("text"); // not declared tags: an ordinary question
-    expect(d.quizzes[0]!.kind).toBe("recall");
+    expect(firstAsk(d).kind).toBe("recall");
     expect(fieldType(d, "when")).toBe("period");
-    expect(() => parseDeck("t", "---\nquestions: [{ from: id, to: when }]\ntimeline: { date: when, label: id }\nfields: {when: number}\n---\n## A\nwhen: 800")).toThrow(/must be period/);
-    expect(() => parseDeck("t", "---\nquestions: [{ from: has, to: id, type: input }]\nfields: {has: tags}\n---\n## A\nhas: x")).toThrow(/can't be typed/);
+    expect(() => parseDeck("t", "---\nquestions: [{ from: [name], to: [when] }]\ntimeline: { date: when, label: name }\nfields: {when: number}\n---\n## A\nwhen: 800")).toThrow(/must be period/);
+    expect(() => parseDeck("t", "---\nquestions: [{ from: [has], to: [name], type: input }]\nfields: {has: tags}\n---\n## A\nhas: x")).toThrow(/can't be typed/);
   });
 
   test("bad declarations and values are rejected when the deck loads", () => {
     expect(() => deck("year: date", CARDS)).toThrow(/type one of/);
     expect(() => deck("year: ''", CARDS)).toThrow(/type one of/);
-    expect(() => parseDeck("t", "---\nquestions: [{ from: id, to: year }]\nfields:\n  year: number\n  year: text\n---\n## A\nyear: 1")).toThrow(/"year" appears twice/);
-    expect(() => parseDeck("t", "---\nquestions: [{ from: id, to: year }]\nquestions: [{ from: year, to: id }]\n---\n## A\nyear: 1")).toThrow(/"questions" appears twice/);
+    expect(() => parseDeck("t", "---\nquestions: [{ from: [name], to: [year] }]\nfields:\n  year: number\n  year: text\n---\n## A\nyear: 1")).toThrow(/"year" appears twice/);
+    expect(() => parseDeck("t", "---\nquestions: [{ from: [name], to: [year] }]\nquestions: [{ from: [year], to: [name] }]\n---\n## A\nyear: 1")).toThrow(/"questions" appears twice/);
     // keys repeat across block-style list items, that's fine
-    expect(parseDeck("t", "---\nquestions:\n  - from: id\n    to: year\n  - from: year\n    to: id\n---\n## A\nyear: 1").quizzes).toHaveLength(2);
-    expect(() => parseDeck("t", "---\nquestions:\n  - from: id\n    to: year\n    to: id\n---\n## A\nyear: 1")).toThrow(/"to" appears twice/);
+    expect(parseDeck("t", "---\nquestions:\n  - from: [name]\n    to: [year]\n  - from: [year]\n    to: [name]\n---\n## A\nyear: 1").quizzes).toHaveLength(2);
+    expect(() => parseDeck("t", "---\nquestions:\n  - from: [name]\n    to: [year]\n    to: [name]\n---\n## A\nyear: 1")).toThrow(/"to" appears twice/);
     // the same name in two different maps is fine
-    expect(parseDeck("t", "---\nquestions: [{ from: has, to: id }]\ntags:\n  x: has an x\nfields:\n  has: tags\n  x: number\n---\n## A\nhas: x\nx: 1").fields.x!.type).toBe("number");
+    expect(parseDeck("t", "---\nquestions: [{ from: [has], to: [name] }]\ntags:\n  x: has an x\nfields:\n  has: tags\n  x: number\n---\n## A\nhas: x\nx: 1").fields.x!.type).toBe("number");
     expect(() => deck("year: hidden", CARDS)).toThrow(/can't be quizzed/);
     expect(() => deck("zone: number", CARDS)).toThrow(/card "B": zone "north" is not a number/);
     expect(() => deck("year: period", "## A\nyear: around 800")).toThrow(/not a year/);
@@ -384,13 +441,13 @@ describe("Ma dates (millions of years ago)", () => {
   });
 
   test("a period field can't mix years and Ma", () => {
-    expect(() => parseDeck("t", "---\nquestions: [{ from: id, to: when }]\ntimeline: { date: when, label: id }\n---\n## A\nwhen: 66 Ma\n\n## B\nwhen: 800")).toThrow(/mixes years and "Ma"/);
+    expect(() => parseDeck("t", "---\nquestions: [{ from: [name], to: [when] }]\ntimeline: { date: when, label: name }\n---\n## A\nwhen: 66 Ma\n\n## B\nwhen: 800")).toThrow(/mixes years and "Ma"/);
   });
 });
 
 describe("parseDecks (browser and server)", () => {
   test("a broken deck is reported, the others load; ids are paths without .md", () => {
-    const ok = "---\ntitle: Zed\nquestions: [{ from: id, to: b }]\n---\n## A\nb: 1";
+    const ok = "---\ntitle: Zed\nquestions: [{ from: [name], to: [b] }]\n---\n## A\nb: 1";
     const { decks, errors } = parseDecks([
       { path: "x/ok.md", text: ok },
       { path: "x/bad.md", text: "no header" },

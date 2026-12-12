@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { parseDeck } from "./deck.ts";
+import { askOf, parseDeck } from "./deck.ts";
 import { buildRound } from "./quiz.ts";
 import { ALL, describeSlice, firstSizes, groupedCount, groupFields, groupsOf, parseSlice, sliceCards, sliceOptions, sortFields } from "./slice.ts";
 
 const FILMS = parseDeck(
   "films",
   `---
-questions: [{ from: id, to: year }]
+questions: [{ from: [name], to: [year] }]
 fields:
   era: category
   studio: category
@@ -41,7 +41,7 @@ year: 2021
 const DINOS = parseDeck(
   "dinos",
   `---
-questions: [{ from: id, to: period }]
+questions: [{ from: [name], to: [period] }]
 fields:
   period: category
   has: tags
@@ -145,7 +145,7 @@ describe("slices", () => {
   });
 
   test("wrong choices come from the slice first, then from the rest of the deck", () => {
-    const quiz = FILMS.quizzes[0]!;
+    const quiz = askOf(FILMS, FILMS.quizzes[0]!.from[0]!, FILMS.quizzes[0]!.to[0]!, "select");
     const golden = sliceCards(FILMS, { groups: { era: ["Golden"] } });
     for (let n = 0; n < 30; n++) {
       // 2 cards in the slice, 4 choices: the other slice card's year, then 2 from the rest
