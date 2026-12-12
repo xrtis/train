@@ -1,9 +1,11 @@
-import { askOf, fieldName, fieldType, isHidden, isImageUrl, isSvg, parseDecks, parseTags, quizPairs, typeable, type AnswerType, type Ask, type Deck, type DeckSet, type Quiz } from "../src/deck.ts";
+import { askOf, fieldLang, fieldName, fieldType, isHidden, isImageUrl, isSvg, parseDecks, parseTags, quizPairs, typeable, type AnswerType, type Ask, type Deck, type DeckSet, type Quiz } from "../src/deck.ts";
 import { buildRound, isCorrect, type Question } from "../src/quiz.ts";
 import { describeSlice, firstSizes, groupedCount, groupFields, groupsOf, orderedCards, parseSlice, sliceCards, sliceOptions, sortFields, type Slice } from "../src/slice.ts";
 import { buildTree, type TreeNode } from "../src/tree.ts";
 import { formatSpan, formatYear, layoutTimeline, ticks } from "../src/timeline.ts";
 import { carousel } from "./carousel.ts";
+import { canSpeak, speak } from "./speak.ts";
+import { languageName } from "../src/lang.ts";
 import { cachedFiles, forget, getSource, lastSync, sync, type GitHubSource } from "./github.ts";
 import { folderName, folderOf, listFolder, type Folder } from "../src/folders.ts";
 import { HOME, parentOf, parseHash, toHash, type Route } from "./routes.ts";
@@ -91,6 +93,19 @@ let onSync: ((decksChanged: boolean) => void) | null = null; // the screen's upd
 let onKey: ((e: KeyboardEvent) => void) | null = null;
 
 document.addEventListener("keydown", (e) => onKey?.(e));
+// speaker buttons (speakButton), wherever they are, copies in the carousel too: a tap reads their
+// text, and nothing else (a card around one doesn't open); it doesn't take the focus (nor close a phone's keyboard)
+document.addEventListener(
+  "click",
+  (e) => {
+    const b = (e.target as Element).closest?.<HTMLElement>("button.speak");
+    if (!b) return;
+    e.stopPropagation();
+    speak(b.dataset.speak!, b.dataset.lang!);
+  },
+  true,
+);
+document.addEventListener("mousedown", (e) => (e.target as Element).closest?.("button.speak") && e.preventDefault(), true);
 
 // --- tiny DOM helper -------------------------------------------------------
 type Child = Node | string | null | undefined | false;
@@ -124,6 +139,7 @@ const CLOSE_ICON = "M6 6l12 12M18 6 6 18";
 // sliders: sort and filter
 const FILTER_ICON = "M4 7h10M18 7h2M4 17h4M12 17h8M16 5a2 2 0 1 0 0 4a2 2 0 1 0 0-4M10 15a2 2 0 1 0 0 4a2 2 0 1 0 0-4";
 const SETTINGS_ICON = "M4 7h9m4 0h3M4 17h3m4 0h9M15 4.5v5M9 14.5v5";
+const SPEAKER_ICON = "M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9.5a3.5 3.5 0 0 1 0 5M18 7a7 7 0 0 1 0 10";
 const PICTURE_ICON = "M4 6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zM4 15l4.5-4.5 4 4 2.5-2.5L20 17M15.5 9.5h.01";
 function icon(d: string, cls: string): SVGSVGElement {
   const NS = "http://www.w3.org/2000/svg";
@@ -778,9 +794,11 @@ function play(deck: Deck, n: number, questions: Question[]) {
   said.setAttribute("aria-live", "polite");
   const answer = h("span", { class: "ko" });
   const cont = h("button", { type: "button", class: "primary next" }, "Next ↵");
+  // after a miss, the right answer can be heard (when it's in a language): beside Next
+  const listen = h("span", { class: "listen" });
   let goOn = () => {};
   cont.onclick = () => goOn();
-  const feedback = h("div", { class: "feedback" }, said, typed ? answer : cont);
+  const feedback = h("div", { class: "feedback" }, said, typed ? answer : h("span", { class: "next-row" }, listen, cont));
   const input = h("input", { type: "text", autocomplete: "off", spellcheck: false });
   input.setAttribute("autocapitalize", "off");
 
@@ -815,11 +833,18 @@ function play(deck: Deck, n: number, questions: Question[]) {
 
     const which = q.ask.kind === "which";
     const answers = q.ask.kind === "which" ? "" : fieldName(deck, q.ask.answer);
-    question.textContent = `${typed ? "Type the" : "Which"} ${answers}?`;
+    // the languages of the prompt and of the answer (fields named "fr", "ko"…)
+    const askLang = q.ask.kind === "which" ? undefined : fieldLang(deck, q.ask.ask);
+    const answerLang = fieldLang(deck, q.ask.kind === "which" ? q.ask.show : q.ask.answer);
+    question.textContent = answerLang ? (typed ? `Type it in ${answers}` : `In ${answers}?`) : `${typed ? "Type the" : "Which"} ${answers}?`;
     question.hidden = which;
-    input.setAttribute("aria-label", `Type the ${answers}`);
+    input.setAttribute("aria-label", answerLang ? `Type it in ${answers}` : `Type the ${answers}`);
+    input.lang = answerLang ?? "";
     prompt.classList.toggle("which", which);
+    prompt.lang = askLang ?? "";
     prompt.replaceChildren(which ? `Which one ${q.prompt}?` : value(q.prompt));
+    if (askLang) prompt.append(" ", speakButton(q.prompt, askLang) || "");
+    listen.replaceChildren();
     const by = !which && isSvg(q.prompt) ? deck.cards[q.card]?.credit : undefined;
     credit.textContent = by ? `Image: ${by}` : "";
     credit.hidden = !by;
@@ -828,6 +853,7 @@ function play(deck: Deck, n: number, questions: Question[]) {
     feedback.classList.remove("waiting");
     const buttons = q.choices.map((choice, n) => {
       const b = h("button", {}, h("kbd", {}, keyLabel(n)), value(choice));
+      if (answerLang) b.lang = answerLang;
       b.onclick = () => pick(choice);
       return b;
     });
@@ -866,10 +892,13 @@ function play(deck: Deck, n: number, questions: Question[]) {
         setTimeout(advance, 700);
       } else if (typed) {
         missed.push(q);
+        answer.lang = answerLang ?? "";
         answer.replaceChildren(value(q.answer));
+        if (answerLang) answer.append(" ", speakButton(q.answer, answerLang) || "");
         submit.textContent = "Next ↵";
       } else {
         missed.push(q);
+        if (answerLang) listen.replaceChildren(speakButton(q.answer, answerLang) || "");
         feedback.classList.add("waiting");
         cont.focus();
       }
@@ -886,6 +915,24 @@ function play(deck: Deck, n: number, questions: Question[]) {
   if (typed) input.focus();
 }
 
+/** A button reading `text` aloud in `lang`, when the device has a voice for it. */
+function speakButton(text: string, lang: string) {
+  if (!canSpeak(lang)) return false;
+  const b = h("button", { type: "button", class: "speak" }, icon(SPEAKER_ICON, "speak-icon"));
+  b.dataset.speak = text;
+  b.dataset.lang = lang;
+  b.setAttribute("aria-label", `Listen (${languageName(lang)})`);
+  return b;
+}
+
+/** A field's value marked with its language (for screen readers and fonts), with a speaker button. */
+function inLanguage(el: HTMLElement, text: string, lang: string | undefined) {
+  if (!lang) return el;
+  el.lang = lang;
+  el.append(" ", speakButton(text, lang) || "");
+  return el;
+}
+
 /** One card as in browse: picture, the card's heading (id) as title, the other visible fields as a list. */
 function cardView(deck: Deck, card: Record<string, string>) {
   const fields = Object.entries(card).filter(([k]) => k !== "id" && !isHidden(deck, k));
@@ -895,8 +942,8 @@ function cardView(deck: Deck, card: Record<string, string>) {
     "article",
     { class: "card" },
     picture && value(picture[1]),
-    h("h3", {}, card.id ?? ""),
-    rest.length > 0 && h("dl", {}, ...rest.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
+    inLanguage(h("h3", {}, card.id ?? ""), card.id ?? "", fieldLang(deck, "id")),
+    rest.length > 0 && h("dl", {}, ...rest.flatMap(([k, v]) => [h("dt", {}, fieldName(deck, k)), inLanguage(h("dd", {}, v), v, fieldLang(deck, k))])),
     card.credit && h("small", { class: "muted" }, card.credit),
   );
   return { el, text: [card.id, ...rest.map(([, v]) => v)].join(" ").toLowerCase() };

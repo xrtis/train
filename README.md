@@ -70,6 +70,21 @@ has: feathers?
 - **Cards**: a `## heading`, then `key: value` lines. The heading is unique in the deck; the header
   calls it by its `heading:` name (default `name`): `{ from: [nom], to: [règne] }`. Field names are
   free-form; each card needs the fields its deck's quizzes use. Any other fields are kept as notes.
+- **Languages**: a field named by a language code (two letters, maybe a region: `fr`, `ko`, `pt-BR`;
+  `heading: en` too) holds text in that language. The app shows it by the language's own name
+  ("Français", "한국어"), marks it with that language (fonts, screen readers) and adds a speaker button
+  to hear it, read by the device's own voices (none when the device has no voice for it). In rounds:
+  on the prompt, and on the right answer after a miss (never on the choices).
+
+  ```md
+  heading: en
+  questions:
+    - { from: [en, fr, ko], to: [en, fr, ko], type: [select, input] }
+  ---
+  ## Thank you
+  fr: Merci
+  ko: 감사합니다
+  ```
 - **Header** (YAML; `#` starts a comment). `title:`, then at least one question:
   - `heading: <name>`: the card heading's name, in the header (`from: [nom]`) and in questions and
     labels ("Which nom?", "Nom → Règne"). Default `name`.
@@ -123,6 +138,7 @@ has: feathers?
 src/deck.ts   deck parser
 src/quiz.ts   builds rounds (questions + choices)
 src/fields.ts   field types: validation, browse sort order
+src/lang.ts   language fields ("fr", "ko"): which names are languages, their own names
 src/folders.ts  deck folders: listing a folder, breadcrumb paths
 src/tree.ts   family tree from a deck's tree: header
 src/timeline.ts  date/period parsing and timeline layout (lanes, ticks)
@@ -130,6 +146,7 @@ src/server.ts Bun server (bun dev): the web app with hot reload
 web/          client (vanilla TS, bundled by Bun); web/carousel.ts: the browse carousel
 web/routes.ts screens as URLs (#/folder/deck/quiz/2): back/forward, reload and bookmarks work
 web/github.ts decks from a GitHub repo: sync, offline copy (IndexedDB)
+web/speak.ts  read aloud with the device's voices (Web Speech API)
 web/sw.ts     service worker of the built app (offline)
 scripts/build.ts   builds dist/ (app, manifest, icons, CSP, service worker)
 scripts/preview.ts serves dist/ on localhost

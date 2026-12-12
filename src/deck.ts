@@ -18,6 +18,8 @@
 //   tree: { node: nom, parent: père }   family tree: cards linked by "père" naming another card
 //   timeline: { date: règne, label: nom, group: royaume }   group optional; dates: "800",
 //                                 "768–814", "-221–-206" (BC) or "251.9–247 Ma"
+//   (a field named by a language code, "fr", "ko", "pt-BR", holds text in that language: shown as
+//   "Français", "한국어", read aloud on request; "heading: en" too)
 //   fields:                       field types: text (default), number, period, category, tags, svg,
 //     règne: period               image; "hidden" = not shown when browsing, never quizzed
 //     has: tags
@@ -32,6 +34,7 @@
 
 import { parse as parseYaml } from "yaml";
 import { FIELD_TYPES, invalidValue, type Field, type FieldType } from "./fields.ts";
+import { languageName, languageOf } from "./lang.ts";
 import { parsePeriod } from "./timeline.ts";
 
 export { isImageUrl, isSvg } from "./fields.ts";
@@ -92,8 +95,14 @@ export class DeckError extends Error {}
 /** A field's type: declared, else text. */
 export const fieldType = (deck: Deck, field: string): FieldType => deck.fields[field]?.type ?? "text";
 export const isHidden = (deck: Deck, field: string) => deck.fields[field]?.hidden ?? false;
-/** A field's name as shown to the learner: the card heading "id" goes by the deck's heading name. */
-export const fieldName = (deck: Deck, field: string) => (field === "id" ? deck.heading : field);
+/** The language of a field named by a language code ("fr", "ko"; the heading too: "heading: en"). */
+export const fieldLang = (deck: Deck, field: string) => languageOf(field === "id" ? deck.heading : field);
+/** A field's name as shown to the learner: the card heading "id" goes by the deck's heading name;
+ * a language by its own name ("fr" → "Français"). */
+export const fieldName = (deck: Deck, field: string) => {
+  const lang = fieldLang(deck, field);
+  return lang ? languageName(lang) : field === "id" ? deck.heading : field;
+};
 
 /** "star, cross?" → { yes: ["star"], maybe: ["cross"] } */
 export function parseTags(value: string | undefined): { yes: string[]; maybe: string[] } {

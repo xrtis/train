@@ -46,14 +46,14 @@ h1, h2 { margin: 0 0 1rem; }
 
 /* chunky 3D buttons and tiles: a 2px outline and a darker lip below, pressed down when tapped */
 button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-:is(button:not(.bar, .back, .link), .deck-list a, .explore a) {
+:is(button:not(.bar, .back, .link, .speak), .deck-list a, .explore a) {
   font-weight: 700; color: inherit; text-decoration: none;
   background: var(--card); border: 2px solid var(--border); border-radius: var(--radius);
   box-shadow: 0 var(--lip) 0 var(--lip-color, var(--border));
   padding: 0.7rem 1rem; margin-bottom: var(--lip); /* room for the lip */
 }
-:is(button:not(.bar, .back, .link), .deck-list a, .explore a):hover:not(:disabled) { background: var(--hover); }
-:is(button:not(.bar, .back, .link), .deck-list a, .explore a):active:not(:disabled) { translate: 0 var(--lip); box-shadow: none; }
+:is(button:not(.bar, .back, .link, .speak), .deck-list a, .explore a):hover:not(:disabled) { background: var(--hover); }
+:is(button:not(.bar, .back, .link, .speak), .deck-list a, .explore a):active:not(:disabled) { translate: 0 var(--lip); box-shadow: none; }
 button:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 button.primary {
   background: var(--primary); color: var(--on-primary); border-color: var(--primary); --lip-color: var(--primary-lip);
@@ -180,6 +180,7 @@ button.link:hover { text-decoration: underline; }
 .feedback { min-height: 3rem; margin-top: 1rem; display: flex; justify-content: space-between; align-items: center; }
 .feedback .ko { color: var(--ko); font-weight: 800; }
 /* Next after a wrong pick: always laid out, shown when waiting, so the screen doesn't move */
+.feedback .next-row { flex: 1; display: flex; align-items: center; gap: 0.5rem; }
 .feedback .next { flex: 1; margin-bottom: var(--lip); }
 .feedback:not(.waiting) .next { visibility: hidden; }
 /* Check and Next ↵ the same width: the field doesn't move */
@@ -225,6 +226,16 @@ img[src^="data:image/svg"] { object-fit: contain; }
 .top-bar h1 { margin: 0; }
 .top-bar .back { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); }
 .top-bar .back:hover { background: var(--hover); }
+/* listen: a round speaker button after a text in a language (fields named "fr", "ko"…) */
+button.speak {
+  display: inline-grid; place-items: center; vertical-align: middle; flex: none;
+  inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; border-radius: 50%;
+  background: none; color: var(--muted);
+}
+button.speak:hover { background: var(--hover); color: var(--fg); }
+.speak-icon { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* in a card's text lines: no taller than the line */
+.card button.speak { inline-size: 2.25rem; block-size: 2.25rem; margin-block: -0.5rem; }
 .back-icon { width: 1.4rem; height: 1.4rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .quiz-bar { flex-wrap: nowrap; }
 .quiz-bar progress {
