@@ -169,6 +169,9 @@ function topBar(title: Child, ...extra: Child[]) {
   return h("header", { class: "top-bar" }, b, h("h1", {}, title), ...extra);
 }
 
+/** The top bar where there's nothing above: the title alone. */
+const rootBar = (title: Child, ...extra: Child[]) => h("header", { class: "top-bar" }, h("h1", {}, title), ...extra);
+
 /** "history/france" → "France" (folder names are shown capitalised). */
 const folderTitle = (path: string) => {
   const name = folderName(path);
@@ -268,7 +271,7 @@ function home(folder: string) {
   render();
 
   onSync = (changed) => changed && render();
-  show(folder ? topBar(folderTitle(folder)) : h("header", { class: "top-bar" }, h("h1", {}, "Decks"), settingsLink()), search, list, empty);
+  show(folder ? topBar(folderTitle(folder)) : rootBar("Decks", settingsLink()), search, list, empty);
 }
 
 /** Top right of home: the way to settings, with a dot when something needs a look. */
@@ -432,7 +435,7 @@ function settingsPage() {
   const help = src ? h("details", { class: "help-fold" }, h("summary", {}, "How to make a token"), steps) : steps;
   const source = h("section", { class: "settings-section" }, h("h2", { id: "source-title" }, "Deck source"), help, form, forgetButton);
   source.setAttribute("aria-labelledby", "source-title");
-  show(src ? topBar("Settings") : h("header", { class: "top-bar" }, h("h1", {}, "Brain")), src && syncSection(), source);
+  show(src ? topBar("Settings") : rootBar("Brain"), src && syncSection(), source);
   if (!src) repo.focus();
 }
 

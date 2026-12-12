@@ -24,24 +24,35 @@ const app = await Bun.build({
 });
 if (!app.success) fail("app build", app.logs);
 
-// 2. icon: a stack of two cards with a tick, drawn in SVG (no font needed), and PNGs from it
-const ACCENT = "#58cc02"; // the app's green
-const iconSvg = (padding: number) => {
-  const s = 512 - 2 * padding; // maskable icons keep their drawing in the middle 80%
-  const k = s / 512;
-  const t = (x: number) => padding + x * k;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="${padding ? 0 : 112}" fill="${ACCENT}"/>
-  <rect x="${t(150)}" y="${t(96)}" width="${268 * k}" height="${300 * k}" rx="${36 * k}" fill="#fff" opacity=".45" transform="rotate(8 ${t(284)} ${t(246)})"/>
-  <rect x="${t(104)}" y="${t(120)}" width="${268 * k}" height="${300 * k}" rx="${36 * k}" fill="#fff"/>
-  <path d="M${t(170)} ${t(272)} l${58 * k} ${58 * k} l${108 * k} -${120 * k}" fill="none" stroke="${ACCENT}" stroke-width="${40 * k}" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>`;
+// 2. icons: the outline of a flash card with a question mark, white on the dark theme's
+//    background (home screens need a solid square), drawn in a 512 × 512 box; PNGs from it
+const LOGO = {
+  card: { x: 116, y: 60, width: 280, height: 392, rx: 56 },
+  question: "M196 208a60 60 0 1 1 92 51c-21 13-32 26-32 52",
+  dot: { cx: 256, cy: 380, r: 26 },
+  stroke: 40,
 };
+const ICON_BACKGROUND = "#131f24";
+
+/** The app icon as an SVG document; padding (of 512) keeps maskable icons' drawing in the safe zone. */
+function logoSvg(padding = 0): string {
+  const inset = padding + 56; // room around the card
+  const k = (512 - 2 * inset) / 512;
+  const { card, question, dot, stroke } = LOGO;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="${padding ? 0 : 112}" fill="${ICON_BACKGROUND}"/>
+  <g transform="translate(${inset} ${inset}) scale(${k})" fill="none" stroke="#fff" stroke-width="${stroke}" stroke-linecap="round">
+    <rect x="${card.x}" y="${card.y}" width="${card.width}" height="${card.height}" rx="${card.rx}"/>
+    <path d="${question}"/>
+    <circle cx="${dot.cx}" cy="${dot.cy}" r="${dot.r}" fill="#fff" stroke="none"/>
+  </g>
+</svg>`;
+}
 const png = (svg: string, size: number) => new Resvg(svg, { fitTo: { mode: "width", value: size } }).render().asPng();
-await Bun.write(join(dist, "icon.svg"), iconSvg(0));
-await Bun.write(join(dist, "icon-192.png"), png(iconSvg(0), 192));
-await Bun.write(join(dist, "icon-512.png"), png(iconSvg(0), 512));
-await Bun.write(join(dist, "icon-maskable-512.png"), png(iconSvg(51), 512));
+await Bun.write(join(dist, "icon.svg"), logoSvg(0));
+await Bun.write(join(dist, "icon-192.png"), png(logoSvg(0), 192));
+await Bun.write(join(dist, "icon-512.png"), png(logoSvg(0), 512));
+await Bun.write(join(dist, "icon-maskable-512.png"), png(logoSvg(51), 512));
 
 // 3. web app manifest (relative URLs: works at a domain root or under /repo/ on GitHub Pages)
 await Bun.write(
