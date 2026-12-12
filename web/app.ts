@@ -657,16 +657,15 @@ function browse(deck: Deck) {
   const dialog = h("dialog", { class: "carousel-dialog" }, slides.el);
   dialog.setAttribute("aria-labelledby", title.id);
   let inCarousel: HTMLElement[] = []; // grid cards behind the slides
-  const open = (at?: HTMLElement) => {
+  const open = (at: HTMLElement) => {
     inCarousel = idx.map((i) => cards[i]!.el).filter((el) => !el.hidden);
-    if (!inCarousel.length) return;
     const copies = inCarousel.map((el) => {
       const copy = el.cloneNode(true) as HTMLElement;
       copy.removeAttribute("tabindex");
       return copy;
     });
     dialog.showModal();
-    slides.set(copies, at ? inCarousel.indexOf(at) : 0);
+    slides.set(copies, Math.max(0, inCarousel.indexOf(at)));
     slides.track.focus(); // arrow keys scroll it, screen readers land on it
   };
   // back in the grid, on the card last seen
@@ -679,8 +678,6 @@ function browse(deck: Deck) {
       slides.go(e.key === "ArrowLeft" ? -1 : 1);
     }
   });
-  const carouselButton = h("button", {}, "Carousel");
-  carouselButton.onclick = () => open();
   grid.addEventListener("click", (e) => {
     const el = (e.target as Element).closest<HTMLElement>(".card");
     if (el) open(el);
@@ -708,7 +705,7 @@ function browse(deck: Deck) {
 
   show(
     topBar(deck.title, count),
-    h("div", { class: "browse-tools" }, search, sortFields.length > 0 && h("label", { class: "sort muted" }, "Sort ", sort), carouselButton),
+    h("div", { class: "browse-tools" }, search, sortFields.length > 0 && h("label", { class: "sort muted" }, "Sort ", sort)),
     ...chipFieldsets,
     grid,
     dialog,

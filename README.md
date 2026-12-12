@@ -4,8 +4,8 @@ Learn lists (flags, dinosaurs, dates, dynasties…) through multiple-choice quiz
 Every deck is a Markdown file in a GitHub repository (yours, private or not), possibly in sub-folders
 (`history/dynasties/…`): home shows one folder at a time with a breadcrumb, and the filter searches
 every folder. Progress is not tracked; each round is random.
-Home lists the decks by folder; each deck page has "Explore" (browse the whole deck as a grid; a card,
-or the Carousel button, opens a full-screen swipeable carousel, sortable and filterable by field; family tree; timeline) and "Quiz" (one card per quiz; it opens a sheet with the round settings, remembered on the device).
+Home lists the decks by folder; each deck page has "Explore" (browse the whole deck as a grid; a card
+opens a full-screen swipeable carousel, sortable and filterable by field; family tree; timeline) and "Quiz" (one card per quiz; it opens a sheet with the round settings, remembered on the device).
 
 ```sh
 bun install
