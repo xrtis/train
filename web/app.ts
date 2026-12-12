@@ -996,21 +996,24 @@ function timeline(deck: Deck) {
 function results(deck: Deck, quiz: Quiz, total: number, missed: Question[]) {
   onKey = null;
   const score = total - missed.length;
-  const again = h("button", { class: "primary" }, "New round");
+  // the main action: retry the missed cards when there are some, else a new round
+  const again = h("button", { class: missed.length ? "" : "primary" }, "New round");
   again.onclick = () => play(deck, quiz, newRound(deck, quiz));
-  const retry = h("button", {}, `Retry ${missed.length} missed`);
+  const retry = h("button", { class: "primary" }, `Retry ${missed.length} missed`);
   retry.onclick = () => play(deck, quiz, newRound(deck, quiz, [...new Set(missed.map((m) => m.card))]));
   const done = h("button", {}, deck.title);
   done.onclick = back;
 
+  // the missed cards in full (each once, in round order), then the buttons (on phones: kept at the bottom)
+  const missedCards = [...new Set(missed.map((m) => m.card))];
   show(
     h("h1", {}, `${score} / ${total} ${score === total ? "🎉" : ""}`),
     h("p", { class: "muted" }, [deck.title, label(deck, quiz), quiz.kind === "type" && "typed", slicedOptions(deck) > 0 && describeSlice(deck, sliceOf(deck))].filter(Boolean).join(" · ")),
-    h("div", { class: "row" }, again, missed.length > 0 && retry, done),
-    missed.length > 0 && h("h2", { class: "missed-title" }, "Missed"),
-    h("ul", { class: "missed" }, ...missed.map((m) => h("li", {}, quiz.kind !== "which" ? value(m.prompt) : `${m.prompt}:`, "→", value(m.answer)))),
+    missedCards.length > 0 && h("h2", { class: "missed-title" }, "Missed"),
+    missedCards.length > 0 && h("div", { class: "missed-cards" }, ...missedCards.map((i) => cardView(deck, deck.cards[i]!).el)),
+    h("div", { class: "results-actions" }, missed.length > 0 && retry, again, done),
   );
-  again.focus();
+  (missed.length ? retry : again).focus();
 }
 
 // Offline and installable once built for hosting (scripts/build.ts defines __PWA__); not in bun dev.

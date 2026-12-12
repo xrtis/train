@@ -182,10 +182,19 @@ button.link:hover { text-decoration: underline; }
 .feedback .ko { color: var(--ko); font-weight: 800; }
 
 .missed-title { margin-top: 2rem; }
-.missed { list-style: none; padding: 0; display: grid; gap: 0.5rem; }
-.missed li { display: flex; gap: 1rem; align-items: center; background: var(--card); border: 2px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.75rem; }
-.missed img { height: 3rem; }
-.missed .emoji { font-size: 2rem; }
+/* results: the buttons after the missed cards */
+.results-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2rem; }
+@media (max-width: 40rem) {
+  /* phones: at the bottom of the screen, in reach, even past a long list; one button per row */
+  main:has(.results-actions) { display: flex; flex-direction: column; min-block-size: 100dvh; box-sizing: border-box; padding-bottom: 0; }
+  .results-actions {
+    position: sticky; bottom: 0; margin-top: auto; padding-block: 1.5rem max(1rem, env(safe-area-inset-bottom));
+    display: grid; grid-template-columns: 1fr; gap: 0.5rem;
+    background: linear-gradient(transparent, var(--bg) 1.25rem);
+  }
+  main .missed-cards { grid-template-columns: 1fr; } /* beats the cards grid below */
+  .results-actions button { margin-block: 0 var(--lip); min-block-size: 3.25rem; overflow-wrap: anywhere; }
+}
 
 @media (max-width: 30rem) {
   .choices { grid-template-columns: 1fr; }
@@ -194,12 +203,10 @@ button.link:hover { text-decoration: underline; }
 .prompt.which { min-height: 6rem; font-size: 1.6rem; }
 .choices button img { max-height: 7rem; max-width: 100%; }
 .choices button:has(img) { justify-content: center; }
-.missed img { height: 3rem; }
 /* inline SVGs have no intrinsic size: give them one, keeping their aspect ratio */
 img[src^="data:image/svg"] { object-fit: contain; }
 .prompt img[src^="data:image/svg"] { height: 14rem; }
 .choices img[src^="data:image/svg"] { height: 6rem; }
-.missed img[src^="data:image/svg"] { height: 3rem; }
 /* more than 4 choices: 2 columns, or 3 on wide screens when they are pictures */
 .choices.many button { min-height: 2.75rem; padding-block: 0.4rem; }
 .choices.many img[src^="data:image/svg"] { height: 4.5rem; }
@@ -208,7 +215,6 @@ img[src^="data:image/svg"] { object-fit: contain; }
 .credit { font-size: 0.75rem; margin-top: 1.5rem; text-align: center; }
 .prompt img[src^="data:image/svg"] { width: min(100%, 26rem); }
 .choices img[src^="data:image/svg"] { width: 10rem; }
-.missed img[src^="data:image/svg"] { width: 5rem; }
 
 /* top of every screen: ← | title | extra (count…); in a quiz: ✕ | progress bar */
 .top-bar { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin-bottom: 1rem; }
@@ -250,7 +256,7 @@ input[type="search"]:focus-visible { outline: 3px solid var(--accent); outline-o
 }
 select { font: inherit; color: inherit; background: var(--field); border: 2px solid var(--border); border-radius: 0.8rem; padding: 0.55rem 0.7rem; }
 select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 0.75rem; }
+:is(.cards, .missed-cards) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 0.75rem; }
 .card { display: grid; gap: 0.4rem; align-content: start; background: var(--card); border: 2px solid var(--border); border-radius: var(--radius); padding: 0.75rem; }
 .card[hidden] { display: none; }
 .card > img { width: 100%; height: 6rem; object-fit: contain; }
