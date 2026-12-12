@@ -224,9 +224,7 @@ input[type="search"]:focus-visible { outline: 3px solid var(--accent); outline-o
   /* room to scroll the last rows out from under it; focused elements too */
   main:has(.toolbar) { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
   html:has(.toolbar) { scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
-  .toolbar .sort { flex: none; }
 }
-.sort { display: inline-flex; align-items: center; gap: 0.5rem; }
 select { font: inherit; color: inherit; background: var(--field); border: 2px solid var(--border); border-radius: 0.8rem; padding: 0.55rem 0.7rem; }
 select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 0.75rem; }
@@ -346,6 +344,17 @@ button.bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 /* home: settings at the top right, a red dot when a sync failed or a deck is broken */
 .settings-link { position: relative; flex: none; margin-left: auto; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; color: var(--muted); }
 .settings-link:hover { background: var(--hover); }
+/* round icon buttons (filters), with a count when some are on */
+button.icon-button { position: relative; flex: none; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; margin: 0; border-radius: 50%; color: var(--muted); }
+.count-badge {
+  position: absolute; top: -0.35rem; right: -0.35rem; min-width: 1.3rem; height: 1.3rem; padding: 0 0.3rem; box-sizing: border-box;
+  border-radius: 999px; background: var(--accent); color: var(--bg); font-size: 0.75rem; font-weight: 800; line-height: 1.3rem; text-align: center;
+}
+/* options in a grid: same-width columns, as many as fit */
+.filters .tags { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); margin: 0; }
+.filters .chip { justify-content: start; }
+.filters .chip .muted { margin-left: auto; }
+.filters .row { margin: 0.5rem 0 0; display: grid; grid-template-columns: auto 1fr; }
 .badge { position: absolute; top: 0.45rem; right: 0.45rem; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--ko); border: 2px solid var(--bg); }
 
 /* settings: sync, deck source */

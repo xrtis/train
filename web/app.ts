@@ -66,6 +66,8 @@ const FOLDER_ICON = "M3 7.5A1.5 1.5 0 0 1 4.5 6h4.4l2 2h8.6A1.5 1.5 0 0 1 21 9.5
 const CHEVRON_ICON = "M9.5 6.5 15 12l-5.5 5.5";
 const BACK_ICON = "M19 12H5m6-6-6 6 6 6";
 const CLOSE_ICON = "M6 6l12 12M18 6 6 18";
+// sliders: sort and filter
+const FILTER_ICON = "M4 7h10M18 7h2M4 17h4M12 17h8M16 5a2 2 0 1 0 0 4a2 2 0 1 0 0-4M10 15a2 2 0 1 0 0 4a2 2 0 1 0 0-4";
 const SETTINGS_ICON = "M4 7h9m4 0h3M4 17h3m4 0h9M15 4.5v5M9 14.5v5";
 const PICTURE_ICON = "M4 6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zM4 15l4.5-4.5 4 4 2.5-2.5L20 17M15.5 9.5h.01";
 function icon(d: string, cls: string): SVGSVGElement {
@@ -674,18 +676,26 @@ function browse(deck: Deck) {
 
   // sort: deck order, or any sortable field (periods by date, numbers numerically, categories in deck order)
   const sortFields = names.filter((f) => sortable(fieldType(deck, f)));
-  const sort = h("select", {}, h("option", { value: "" }, "Deck order"), ...sortFields.map((f) => h("option", { value: f }, fieldName(deck, f))));
-  sort.setAttribute("aria-label", "Sort cards");
+  const sortBoxes = ["", ...sortFields].map((f) => h("input", { type: "radio", name: "sort", value: f, checked: !f }));
+  const sortSet =
+    sortFields.length > 0 &&
+    h(
+      "fieldset",
+      { class: "tags" },
+      h("legend", { class: "muted" }, "Sort by"),
+      ...sortBoxes.map((b) => h("label", { class: "chip" }, b, b.value ? fieldName(deck, b.value) : "Deck order")),
+    );
+  const sortField = () => sortBoxes.find((b) => b.checked)?.value ?? "";
   // the grid holds every card (filtered ones hidden); a card opens the full-screen carousel on it
   const grid = h("div", { class: "cards" });
   for (const c of cards) c.el.tabIndex = 0;
   let idx: number[] = [];
   const order = () => {
-    const f = sort.value;
+    const f = sortField();
     idx = f ? sortedBy(deck.cards, f, fieldType(deck, f)) : deck.cards.map((_, i) => i);
     grid.replaceChildren(...idx.map((i) => cards[i]!.el));
   };
-  sort.onchange = order;
+  if (sortSet) sortSet.onchange = () => (order(), filter());
   order();
 
   // carousel: a modal <dialog> filling the screen (Esc, the back gesture or ✕ close it), showing
@@ -730,6 +740,22 @@ function browse(deck: Deck) {
     }
   });
 
+  // sort and chips live in a sheet, opened by a button showing how many are on
+  const filterButton = (sortSet || chipFieldsets.length > 0) && h("button", { class: "icon-button" }, icon(FILTER_ICON, "back-icon"));
+  const sheetTitle = h("h1", { id: "filters-title" }, "Sort and filter");
+  const done = h("button", { class: "primary", value: "done" });
+  const reset = h("button", { type: "button" }, "Reset");
+  reset.onclick = () => {
+    for (const { boxes } of chipSets) for (const b of boxes) b.checked = false;
+    if (sortBoxes[0]) sortBoxes[0].checked = true;
+    order();
+    filter();
+  };
+  const sheet = h("dialog", { class: "sheet filters" }, sheetTitle, h("form", { method: "dialog" }, sortSet, ...chipFieldsets, h("div", { class: "row" }, reset, done)));
+  sheet.setAttribute("aria-labelledby", sheetTitle.id);
+  sheet.setAttribute("closedby", "any");
+  if (filterButton) filterButton.onclick = () => sheet.showModal();
+
   const filter = () => {
     const q = search.value.trim().toLowerCase();
     let shown = 0;
@@ -738,6 +764,13 @@ function browse(deck: Deck) {
       if (!c.el.hidden) shown++;
     }
     count.textContent = shown < cards.length ? `${shown} / ${cards.length} cards` : `${cards.length} cards`;
+    done.textContent = `Show ${shown} ${shown === 1 ? "card" : "cards"}`;
+    if (filterButton) {
+      const on = chipSets.reduce((n, { boxes }) => n + boxes.filter((b) => b.checked).length, sortField() ? 1 : 0);
+      filterButton.replaceChildren(icon(FILTER_ICON, "back-icon"), on ? h("span", { class: "count-badge" }, String(on)) : "");
+      filterButton.setAttribute("aria-label", on ? `Sort and filter, ${on} on` : "Sort and filter");
+      reset.disabled = !on;
+    }
   };
   search.oninput = filter;
   for (const fs of chipFieldsets) fs.onchange = filter;
@@ -745,9 +778,9 @@ function browse(deck: Deck) {
 
   show(
     topBar(deck.title, count),
-    h("div", { class: "toolbar" }, search, sortFields.length > 0 && h("label", { class: "sort muted" }, "Sort ", sort)),
-    ...chipFieldsets,
+    h("div", { class: "toolbar" }, search, filterButton),
     grid,
+    sheet,
     dialog,
   );
   if (matchMedia("(pointer: fine)").matches) search.focus(); // not on phones: it would open the keyboard
