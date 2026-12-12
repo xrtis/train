@@ -751,7 +751,31 @@ function browse(deck: Deck) {
     order();
     filter();
   };
-  const sheet = h("dialog", { class: "sheet filters" }, sheetTitle, h("form", { method: "dialog" }, sortSet, ...chipFieldsets, h("div", { class: "row" }, reset, done)));
+  // long groups fold to their first few options (checked ones stay visible), with "Show all N"
+  const FOLD_OVER = 8;
+  const FOLDED = 6;
+  for (const fs of [sortSet, ...chipFieldsets]) {
+    if (!fs) continue;
+    const chips = [...fs.querySelectorAll<HTMLElement>(".chip")];
+    if (chips.length <= FOLD_OVER) continue;
+    chips.slice(FOLDED).forEach((c) => c.classList.add("extra"));
+    const all = `Show all ${chips.length}`;
+    const more = h("button", { type: "button", class: "link more" }, all);
+    more.setAttribute("aria-expanded", "false");
+    more.onclick = () => {
+      const open = fs.classList.toggle("unfolded");
+      more.textContent = open ? "Show fewer" : all;
+      more.setAttribute("aria-expanded", String(open));
+    };
+    fs.append(more);
+  }
+  // the title and the buttons stay put; the options scroll between them
+  const sheet = h(
+    "dialog",
+    { class: "sheet filters" },
+    sheetTitle,
+    h("form", { method: "dialog" }, h("div", { class: "sheet-body" }, sortSet, ...chipFieldsets), h("div", { class: "row" }, reset, done)),
+  );
   sheet.setAttribute("aria-labelledby", sheetTitle.id);
   sheet.setAttribute("closedby", "any");
   if (filterButton) filterButton.onclick = () => sheet.showModal();

@@ -213,7 +213,7 @@ input[type="search"] { font: inherit; width: 100%; box-sizing: border-box; paddi
 input[type="search"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 /* toolbar: filter (+ settings on home, sort in browse); under the title, or at the bottom on phones */
 .toolbar { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 1rem; }
-.toolbar input[type="search"] { flex: 1; min-width: 0; width: auto; margin: 0; }
+.toolbar input[type="search"] { flex: 1; min-width: 0; width: auto; margin: 0; min-block-size: 3rem; box-sizing: border-box; }
 .toolbar .settings-link { margin: 0; }
 @media (max-width: 40rem) {
   .toolbar {
@@ -342,19 +342,28 @@ button.bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .bar small { font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 
 /* home: settings at the top right, a red dot when a sync failed or a deck is broken */
-.settings-link { position: relative; flex: none; margin-left: auto; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; color: var(--muted); }
+.settings-link { position: relative; flex: none; margin-left: auto; display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; color: var(--muted); }
 .settings-link:hover { background: var(--hover); }
 /* round icon buttons (filters), with a count when some are on */
-button.icon-button { position: relative; flex: none; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; margin: 0; border-radius: 50%; color: var(--muted); }
+button.icon-button { position: relative; flex: none; display: grid; place-items: center; width: 3rem; height: 3rem; padding: 0; margin: 0; border-radius: 50%; color: var(--muted); }
 .count-badge {
   position: absolute; top: -0.35rem; right: -0.35rem; min-width: 1.3rem; height: 1.3rem; padding: 0 0.3rem; box-sizing: border-box;
   border-radius: 999px; background: var(--accent); color: var(--bg); font-size: 0.75rem; font-weight: 800; line-height: 1.3rem; text-align: center;
 }
 /* options one per row, full width */
 .filters .tags { display: grid; grid-template-columns: 1fr; margin: 0; }
-.filters .chip { justify-content: start; }
+/* finger-sized rows: the whole row toggles */
+.filters .chip { justify-content: start; gap: 0.75rem; min-block-size: 3.25rem; padding: 0.5rem 1rem; border-radius: var(--radius); font-size: 1.05rem; }
+.filters .chip input { inline-size: 1.35rem; block-size: 1.35rem; }
+.filters .tags:not(.unfolded) .extra:not(:has(:checked)) { display: none; }
+.filters .more { justify-self: start; min-block-size: 2.75rem; padding-inline: 0.25rem; }
+/* long lists: the sheet stops at 85% of the screen, the options scroll, the title and buttons stay */
+.sheet.filters[open] { display: flex; flex-direction: column; max-block-size: 85dvh; overflow: hidden; }
+.filters form { display: flex; flex-direction: column; gap: 0; flex: 1; min-block-size: 0; }
+.filters .sheet-body { display: grid; gap: 1.25rem; overflow-y: auto; overscroll-behavior: contain; min-block-size: 0; padding: 0.25rem 0.25rem 1rem; margin-inline: -0.25rem; }
+.filters .row { border-top: 2px solid var(--border); padding-top: 1rem; }
 .filters .chip .muted { margin-left: auto; }
-.filters .row { margin: 0.5rem 0 0; display: grid; grid-template-columns: auto 1fr; }
+.filters .row { margin: 0; display: grid; grid-template-columns: auto 1fr; }
 .badge { position: absolute; top: 0.45rem; right: 0.45rem; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--ko); border: 2px solid var(--bg); }
 
 /* settings: sync, deck source */
