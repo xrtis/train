@@ -32,6 +32,11 @@ describe("parseDeck", () => {
     expect(d.cards[1]).toEqual({ id: "2", b: "two", extra: "ignored by quiz" });
   });
 
+  test("icon: optional, shown on home", () => {
+    expect(parseDeck("t", SAMPLE).icon).toBeUndefined();
+    expect(parseDeck("t", SAMPLE.replace("title: Test", "title: Test\nicon: https://x/crown.png")).icon).toBe("https://x/crown.png");
+  });
+
   test("questions: from, to, type select (default) or input, flow or block style; heading names the id", () => {
     expect(fieldName(parseDeck("t", SAMPLE), "id")).toBe("name");
     const d = parseDeck(

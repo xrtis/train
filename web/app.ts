@@ -198,22 +198,51 @@ function quizGroups(deck: Deck): QuizGroup[] {
   return [...groups.values()];
 }
 
+/**
+ * Each top-level folder has its colour (an oklch hue), so its decks look related: in alphabetical
+ * order, so up to 7 folders never share one (a deck at the top level counts as a folder).
+ */
+const HUES = [145, 240, 300, 55, 25, 90, 190]; // green, blue, purple, orange, red, yellow, teal
+function hueOf(path: string) {
+  const top = (id: string) => id.split("/")[0]!;
+  const tops = [...new Set(decks.map((d) => top(d.id)))].sort();
+  return HUES[Math.max(0, tops.indexOf(top(path))) % HUES.length]!;
+}
+
+/** A deck's tile on home: its "icon:", else its first picture, else its initial. */
+function deckTile(deck: Deck) {
+  const pic =
+    deck.icon ?? deck.cards.flatMap((c) => Object.entries(c)).find(([k, v]) => !isHidden(deck, k) && (isSvg(v) || isImageUrl(v)))?.[1];
+  const inner = !pic
+    ? [...deck.title][0]?.toUpperCase() ?? ""
+    : isSvg(pic) || isImageUrl(pic)
+      ? h("img", { src: isSvg(pic) ? `data:image/svg+xml,${encodeURIComponent(pic)}` : pic, alt: "", loading: "lazy" })
+      : pic; // an emoji or a few letters
+  return h("span", { class: "tile" }, inner);
+}
+
 // --- screens ---------------------------------------------------------------
-/** A folder of decks: breadcrumb, sub-folders, its decks. Filtering searches every folder. */
+/** A folder of decks: its sub-folders, then its decks. Filtering searches every folder. */
 function home(folder: string) {
   const deckButton = (deck: Deck, withPath: boolean) => {
     const name = h("span", {}, deck.title);
     if (withPath && folderOf(deck.id)) name.append(" ", h("span", { class: "path muted" }, folderOf(deck.id)));
-    return link({ page: "deck", deck: deck.id }, {}, name, h("span", { class: "count muted" }, String(deck.cards.length)), icon(CHEVRON_ICON, "chevron"));
+    const a = link({ page: "deck", deck: deck.id }, {}, deckTile(deck), name, h("span", { class: "count muted" }, String(deck.cards.length)), icon(CHEVRON_ICON, "chevron"));
+    a.style.setProperty("--hue", String(hueOf(deck.id)));
+    return a;
   };
-  const folderButton = (f: Folder) =>
-    link(
+  const folderButton = (f: Folder) => {
+    const a = link(
       { page: "home", folder: f.path },
       { class: "folder" },
-      h("span", { class: "folder-name" }, icon(FOLDER_ICON, "folder-icon"), folderTitle(f.path)),
+      h("span", { class: "tile" }, icon(FOLDER_ICON, "folder-icon")),
+      h("span", {}, folderTitle(f.path)),
       h("span", { class: "count muted" }, `${f.decks} ${f.decks === 1 ? "deck" : "decks"}`),
       icon(CHEVRON_ICON, "chevron"),
     );
+    a.style.setProperty("--hue", String(hueOf(f.path)));
+    return a;
+  };
 
   const list = h("nav", { class: "deck-list" });
   list.setAttribute("aria-label", "Decks");

@@ -71,7 +71,9 @@ has: feathers?
   free-form; each card needs the fields its deck's quizzes use. Any other fields are kept as notes.
 - **Header** (YAML; `#` starts a comment). `title:`, then at least one question:
   - `heading: <name>`: how the app calls the card heading in questions and labels ("Which nom?",
-    "nom → règne"). Default `name`.
+    "Nom → Règne"). Default `name`.
+  - `icon: <emoji | <svg…> | https://…>`: the deck's tile on home. Default: its first picture, else
+    its initial.
   - `questions:` list of quiz modes, `{ from: A, to: B, type: select | input }` (or the same keys
     in block style, one per line). Each shows field A and asks for field B:
     - `type: select` (default): pick the right value among 4.

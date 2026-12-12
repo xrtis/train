@@ -3,6 +3,8 @@
 //   ---
 //   title: Carolingiens
 //   heading: nom                  how the app names the card heading, field "id" (default "name")
+//   icon: https://…/crown.png     optional, shown on home: emoji, inline SVG or link (default: the
+//                                 deck's first picture, else its initial)
 //   questions:                    one per quiz mode: show field "from", answer with field "to"
 //     - { from: id, to: règne }     type: select (default) = pick among choices
 //     - { from: id, to: word, type: input }   type the answer
@@ -42,6 +44,8 @@ export interface Deck {
   title: string;
   /** How the app names the card heading, field "id" ("nom", "country"…). */
   heading: string;
+  /** Home icon from the header: emoji, inline SVG or picture link. */
+  icon?: string;
   quizzes: Quiz[];
   tagLabels: Record<string, string>;
   /** Family tree: each card's `parent` field names another card's `node` field. */
@@ -82,7 +86,7 @@ function parseLine(line: string, where: string): [string, string] {
   return [line.slice(0, i).trim(), line.slice(i + 1).trim()];
 }
 
-const HEADER_KEYS = ["title", "heading", "questions", "tags", "tree", "timeline", "fields"];
+const HEADER_KEYS = ["title", "heading", "icon", "questions", "tags", "tree", "timeline", "fields"];
 const FRONT = /^---[ \t]*\r?\n([\s\S]*?)\r?\n?^---[ \t]*(?:\r?\n|$)/m;
 
 /**
@@ -164,6 +168,7 @@ export function parseDeck(id: string, text: string): Deck {
 
   const title = header.text("title") ?? id;
   const heading = header.text("heading") ?? "name";
+  const icon = header.text("icon");
   const tagLabels: Record<string, string> = Object.fromEntries(header.map("tags"));
   const t = header.object("tree", ["node", "parent"]);
   const tree: Deck["tree"] = t && { node: t.node!, parent: t.parent! };
@@ -237,7 +242,7 @@ export function parseDeck(id: string, text: string): Deck {
     const units = new Set(cards.filter((c) => c[f] !== undefined).map((c) => parsePeriod(c[f])!.unit ?? "years"));
     if (units.size > 1) throw new DeckError(`${id}: ${f} mixes years and "Ma" dates`);
   }
-  return { id, title, heading, quizzes, tagLabels, tree, timeline, fields, cards };
+  return { id, title, heading, icon, quizzes, tagLabels, tree, timeline, fields, cards };
 }
 
 /** A deck file: its path under the decks folder ("history/carolingiens.md") and its text. */

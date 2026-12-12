@@ -25,7 +25,7 @@ const app = await Bun.build({
 if (!app.success) fail("app build", app.logs);
 
 // 2. icon: a stack of two cards with a tick, drawn in SVG (no font needed), and PNGs from it
-const ACCENT = "#3b5bdb";
+const ACCENT = "#58cc02"; // the app's green
 const iconSvg = (padding: number) => {
   const s = 512 - 2 * padding; // maskable icons keep their drawing in the middle 80%
   const k = s / 512;
@@ -54,8 +54,8 @@ await Bun.write(
       start_url: "./",
       scope: "./",
       display: "standalone",
-      background_color: "#f7f7f5",
-      theme_color: "#f7f7f5",
+      background_color: "#ffffff",
+      theme_color: "#ffffff",
       icons: [
         { src: "icon-192.png", sizes: "192x192", type: "image/png" },
         { src: "icon-512.png", sizes: "512x512", type: "image/png" },
@@ -92,8 +92,8 @@ await Bun.write(
     .replace(
     "</head>",
     [
-      `<meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)">`,
-      `<meta name="theme-color" content="#17181a" media="(prefers-color-scheme: dark)">`,
+      `<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">`,
+      `<meta name="theme-color" content="#131f24" media="(prefers-color-scheme: dark)">`,
       `<link rel="manifest" href="./manifest.webmanifest">`,
       `<link rel="icon" href="./icon.svg" type="image/svg+xml">`,
       `<link rel="apple-touch-icon" href="./icon-192.png">`,
