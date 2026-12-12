@@ -30,6 +30,8 @@
 }
 
 body { margin: 0; }
+/* no blue flash on tap (Android): buttons show their own pressed state */
+html { -webkit-tap-highlight-color: transparent; }
 h1 { font-size: 1.6rem; font-weight: 800; }
 h2 { font-weight: 800; }
 .progress { font-variant-numeric: tabular-nums; }
