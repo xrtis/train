@@ -676,16 +676,10 @@ function browse(deck: Deck) {
 
   // sort: deck order, or any sortable field (periods by date, numbers numerically, categories in deck order)
   const sortFields = names.filter((f) => sortable(fieldType(deck, f)));
-  const sortBoxes = ["", ...sortFields].map((f) => h("input", { type: "radio", name: "sort", value: f, checked: !f }));
-  const sortSet =
-    sortFields.length > 0 &&
-    h(
-      "fieldset",
-      { class: "tags" },
-      h("legend", { class: "muted" }, "Sort by"),
-      ...sortBoxes.map((b) => h("label", { class: "chip" }, b, b.value ? fieldName(deck, b.value) : "Deck order")),
-    );
-  const sortField = () => sortBoxes.find((b) => b.checked)?.value ?? "";
+  // one row however many fields: the phone's own picker lists them
+  const sort = h("select", {}, h("option", { value: "" }, "Deck order"), ...sortFields.map((f) => h("option", { value: f }, fieldName(deck, f))));
+  const sortSet = sortFields.length > 0 && h("label", { class: "sort-row" }, h("span", { class: "muted" }, "Sort by"), sort);
+  const sortField = () => sort.value;
   // the grid holds every card (filtered ones hidden); a card opens the full-screen carousel on it
   const grid = h("div", { class: "cards" });
   for (const c of cards) c.el.tabIndex = 0;
@@ -747,15 +741,14 @@ function browse(deck: Deck) {
   const reset = h("button", { type: "button" }, "Reset");
   reset.onclick = () => {
     for (const { boxes } of chipSets) for (const b of boxes) b.checked = false;
-    if (sortBoxes[0]) sortBoxes[0].checked = true;
+    sort.value = "";
     order();
     filter();
   };
   // long groups fold to their first few options (checked ones stay visible), with "Show all N"
   const FOLD_OVER = 8;
   const FOLDED = 6;
-  for (const fs of [sortSet, ...chipFieldsets]) {
-    if (!fs) continue;
+  for (const fs of chipFieldsets) {
     const chips = [...fs.querySelectorAll<HTMLElement>(".chip")];
     if (chips.length <= FOLD_OVER) continue;
     chips.slice(FOLDED).forEach((c) => c.classList.add("extra"));

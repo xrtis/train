@@ -363,6 +363,8 @@ button.icon-button { position: relative; flex: none; display: grid; place-items:
 .filters .sheet-body { display: grid; gap: 1.25rem; overflow-y: auto; overscroll-behavior: contain; min-block-size: 0; padding: 0.25rem 0.25rem 1rem; margin-inline: -0.25rem; }
 .filters .row { border-top: 2px solid var(--border); padding-top: 1rem; }
 .filters .chip .muted { margin-left: auto; }
+.sort-row { display: grid; gap: 0.4rem; font-weight: 700; }
+.sort-row select { min-block-size: 3.25rem; font-size: 1.05rem; font-weight: 700; }
 .filters .row { margin: 0; display: grid; grid-template-columns: auto 1fr; }
 .badge { position: absolute; top: 0.45rem; right: 0.45rem; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--ko); border: 2px solid var(--bg); }
 
