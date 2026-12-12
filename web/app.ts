@@ -11,11 +11,22 @@ import { HOME, parentOf, parseHash, toHash, type Route } from "./routes.ts";
 const app = document.getElementById("app")!;
 const SIZES = [10, 20, 50, 0]; // 0 = whole deck
 const CHOICES = [4, 6, 8, 10];
-let roundSize = 10;
-let nChoices = 4;
+// round settings, kept on this device (the same for every deck)
+interface Prefs {
+  roundSize: number;
+  nChoices: number;
+  /** pick among choices or type, for quizzes that have both */
+  answer: "pick" | "type";
+}
+const PREFS_KEY = "brain.prefs";
+const prefs: Prefs = { roundSize: 10, nChoices: 4, answer: "pick" };
+try {
+  Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}"));
+} catch {}
+const savePrefs = () => localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
 let deckFilter = ""; // home filter text, kept while navigating
 const newRound = (deck: Deck, quiz: Quiz, cards?: number[]) =>
-  buildRound(deck, quiz, cards ? { cards, nChoices } : { size: roundSize, nChoices });
+  buildRound(deck, quiz, cards ? { cards, nChoices: prefs.nChoices } : { size: prefs.roundSize, nChoices: prefs.nChoices });
 // keys 1–9 pick choices 1–9, 0 picks the 10th
 const keyLabel = (n: number) => String((n + 1) % 10);
 let decks: Deck[] = [];
@@ -54,6 +65,7 @@ const FOLDER_ICON = "M3 7.5A1.5 1.5 0 0 1 4.5 6h4.4l2 2h8.6A1.5 1.5 0 0 1 21 9.5
 const CHEVRON_ICON = "M9.5 6.5 15 12l-5.5 5.5";
 const BACK_ICON = "M19 12H5m6-6-6 6 6 6";
 const CLOSE_ICON = "M6 6l12 12M18 6 6 18";
+const PICTURE_ICON = "M4 6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zM4 15l4.5-4.5 4 4 2.5-2.5L20 17M15.5 9.5h.01";
 function icon(d: string, cls: string): SVGSVGElement {
   const NS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(NS, "svg");
@@ -161,10 +173,30 @@ const folderTitle = (path: string) => {
 };
 const isEmoji = (v: string) => /^\p{Extended_Pictographic}|^\p{Regional_Indicator}/u.test(v);
 const isVisual = (v: string) => isSvg(v) || isImageUrl(v) || isEmoji(v);
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** "Flag → Country": what the question shows → what you answer (a tags question: "Has → Picture"). */
 const label = (deck: Deck, q: Quiz) => {
-  const name = (f: string) => fieldName(deck, f);
-  return q.kind === "recall" ? `${name(q.ask)} → ${name(q.answer)}` : q.kind === "type" ? `${name(q.ask)} → type the ${name(q.answer)}` : `Which one…? (${name(q.show)})`;
+  const name = (f: string) => cap(fieldName(deck, f));
+  return q.kind === "which" ? `${name(q.tags)} → ${name(q.show)}` : `${name(q.ask)} → ${name(q.answer)}`;
 };
+
+/** A deck's quizzes as shown on its page: those that only differ by pick or type are one. */
+interface QuizGroup {
+  quiz: Quiz;
+  pick?: number; // index in deck.quizzes
+  type?: number;
+}
+function quizGroups(deck: Deck): QuizGroup[] {
+  const groups = new Map<string, QuizGroup>();
+  deck.quizzes.forEach((q, i) => {
+    const key = q.kind === "which" ? `which ${q.tags} ${q.show}` : `${q.ask} ${q.answer}`;
+    const g = groups.get(key) ?? { quiz: q };
+    groups.set(key, g);
+    if (q.kind === "type") g.type = i;
+    else g.pick = i;
+  });
+  return [...groups.values()];
+}
 
 // --- screens ---------------------------------------------------------------
 /** A folder of decks: breadcrumb, sub-folders, its decks. Filtering searches every folder. */
@@ -345,42 +377,77 @@ function sourcePage() {
 
 /** One deck: views to explore it (browse, tree, timeline), then quiz (round settings + modes). */
 function deckPage(deck: Deck) {
-  const options = (text: string, values: number[], current: number, set: (n: number) => void) => {
-    const row = h("div", { class: "sizes" }, h("span", { class: "muted" }, text));
-    for (const n of values) {
-      const b = h("button", { textContent: n ? String(n) : "All", className: n === current ? "primary" : "" });
-      b.onclick = () => {
-        set(n);
-        render();
-      };
-      row.append(b);
-    }
-    return row;
-  };
-
-  const views = h("nav", { class: "stack" });
+  const views = h("nav", { class: "explore" });
   views.setAttribute("aria-label", `Explore ${deck.title}`);
   views.append(link({ page: "browse", deck: deck.id }, {}, "Browse"));
-  if (deck.tree) views.append(link({ page: "tree", deck: deck.id }, {}, "Family tree"));
   if (deck.timeline) views.append(link({ page: "timeline", deck: deck.id }, {}, "Timeline"));
+  if (deck.tree) views.append(link({ page: "tree", deck: deck.id }, {}, "Family tree"));
 
-  const modes = h("div", { class: "stack" });
-  deck.quizzes.forEach((quiz, i) => modes.append(link({ page: "quiz", deck: deck.id, quiz: i }, {}, label(deck, quiz))));
+  // one card per quiz: a sample of what it shows, its name, how you answer; it opens the start sheet
+  const quizzes = quizGroups(deck).map((g) => {
+    const { quiz } = g;
+    const shows = quiz.kind === "which" ? quiz.show : quiz.ask;
+    const sample = deck.cards.map((c) => c[shows]).find((v) => v && (isSvg(v) || isImageUrl(v)));
+    const thumb = sample
+      ? h("span", { class: "thumb" }, h("img", { src: isSvg(sample) ? `data:image/svg+xml,${encodeURIComponent(sample)}` : sample, alt: "", loading: "lazy" }))
+      : h("span", { class: "thumb" }, deck.cards.some((c) => isVisual(c[shows] ?? "")) ? icon(PICTURE_ICON, "thumb-icon") : h("span", { class: "thumb-text" }, "Aa"));
+    const how =
+      quiz.kind === "which" ? "Which one…?" : g.pick !== undefined && g.type !== undefined ? "Multiple choice or type" : g.type !== undefined ? "Type the answer" : "Multiple choice";
+    const b = h("button", { class: "quiz-card" }, thumb, h("span", { class: "quiz-name" }, h("strong", {}, label(deck, quiz)), h("small", { class: "muted" }, how)), icon(CHEVRON_ICON, "chevron"));
+    b.onclick = () => startSheet(deck, g);
+    return b;
+  });
 
   show(
     topBar(deck.title, h("span", { class: "count muted" }, String(deck.cards.length))),
-    h("h2", { class: "modes-title" }, "Explore"),
     views,
     h("h2", { class: "modes-title" }, "Quiz"),
-    h(
-      "div",
-      { class: "settings" },
-      options("Questions per round:", SIZES, roundSize, (n) => (roundSize = n)),
-      // typed quizzes have no choices
-      deck.quizzes.some((q) => q.kind !== "type") && options("Choices per question:", CHOICES, nChoices, (n) => (nChoices = n)),
-    ),
-    modes,
+    h("div", { class: "quiz-list" }, ...quizzes),
   );
+}
+
+/** Bottom sheet before a round: pick or type (when the quiz has both), choices, questions, Start. */
+function startSheet(deck: Deck, g: QuizGroup) {
+  const both = g.pick !== undefined && g.type !== undefined;
+  let answer: Prefs["answer"] = both ? prefs.answer : g.type !== undefined ? "type" : "pick";
+  const segmented = <T extends string | number>(legend: string, name: string, options: [T, string][], current: T, set: (v: T) => void) => {
+    const fs = h("fieldset", { class: "segmented" }, h("legend", {}, legend));
+    for (const [v, text] of options) {
+      const radio = h("input", { type: "radio", name, checked: v === current, className: "visually-hidden" });
+      radio.onchange = () => set(v);
+      fs.append(h("label", {}, radio, text));
+    }
+    return fs;
+  };
+  const title = h("h1", { id: "sheet-title" }, label(deck, g.quiz));
+  const choices = segmented("Choices", "choices", CHOICES.map((n) => [n, String(n)] as [number, string]), prefs.nChoices, (n) => (prefs.nChoices = n));
+  const showChoices = () => (choices.hidden = answer === "type");
+  const start = h("button", { class: "primary start", value: "start", autofocus: true }, "Start");
+  const form = h(
+    "form",
+    { method: "dialog" },
+    both &&
+      segmented<Prefs["answer"]>("Answer", "answer", [["pick", "Multiple choice"], ["type", "Type"]], answer, (v) => {
+        answer = prefs.answer = v;
+        showChoices();
+      }),
+    choices,
+    segmented("Questions", "size", SIZES.map((n) => [n, n ? String(n) : "All"] as [number, string]), prefs.roundSize, (n) => (prefs.roundSize = n)),
+    start,
+  );
+  showChoices();
+  const dialog = h("dialog", { class: "sheet" }, title, form);
+  dialog.setAttribute("aria-labelledby", title.id);
+  dialog.setAttribute("closedby", "any"); // a tap outside, Esc or the back gesture close it
+  dialog.addEventListener("close", () => {
+    const started = dialog.returnValue === "start"; // "" when dismissed
+    dialog.returnValue = "";
+    dialog.remove();
+    savePrefs();
+    if (started) go({ page: "quiz", deck: deck.id, quiz: (answer === "type" ? g.type : g.pick)! });
+  });
+  app.append(dialog);
+  dialog.showModal();
 }
 
 function play(deck: Deck, quiz: Quiz, questions: Question[]) {
@@ -701,7 +768,7 @@ function results(deck: Deck, quiz: Quiz, total: number, missed: Question[]) {
 
   show(
     h("h1", {}, `${score} / ${total} ${score === total ? "🎉" : ""}`),
-    h("p", { class: "muted" }, `${deck.title} · ${label(deck, quiz)}`),
+    h("p", { class: "muted" }, `${deck.title} · ${label(deck, quiz)}${quiz.kind === "type" ? " · typed" : ""}`),
     h("div", { class: "row" }, again, missed.length > 0 && retry, done),
     missed.length > 0 && h("h2", { class: "missed-title" }, "Missed"),
     h("ul", { class: "missed" }, ...missed.map((m) => h("li", {}, quiz.kind !== "which" ? value(m.prompt) : `${m.prompt}:`, "→", value(m.answer)))),
