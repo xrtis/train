@@ -350,8 +350,8 @@ button.icon-button { position: relative; flex: none; display: grid; place-items:
   position: absolute; top: -0.35rem; right: -0.35rem; min-width: 1.3rem; height: 1.3rem; padding: 0 0.3rem; box-sizing: border-box;
   border-radius: 999px; background: var(--accent); color: var(--bg); font-size: 0.75rem; font-weight: 800; line-height: 1.3rem; text-align: center;
 }
-/* options in a grid: same-width columns, as many as fit */
-.filters .tags { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); margin: 0; }
+/* options one per row, full width */
+.filters .tags { display: grid; grid-template-columns: 1fr; margin: 0; }
 .filters .chip { justify-content: start; }
 .filters .chip .muted { margin-left: auto; }
 .filters .row { margin: 0.5rem 0 0; display: grid; grid-template-columns: auto 1fr; }
