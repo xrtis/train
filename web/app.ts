@@ -271,10 +271,11 @@ function home(folder: string) {
   render();
 
   onSync = (changed) => changed && render();
-  show(folder ? topBar(folderTitle(folder)) : rootBar("Decks", settingsLink()), search, list, empty);
+  // filter and settings: a toolbar, at the bottom of the screen on phones (thumb reach)
+  show(folder ? topBar(folderTitle(folder)) : rootBar("Decks"), h("div", { class: "toolbar" }, search, settingsLink()), list, empty);
 }
 
-/** Top right of home: the way to settings, with a dot when something needs a look. */
+/** Next to home's filter: the way to settings, with a dot when something needs a look. */
 function settingsLink() {
   const problem = syncFailed() ? `sync failed: ${syncMessage}` : deckErrors.length ? `${deckErrors.length} ${deckErrors.length === 1 ? "deck" : "decks"} couldn't be read` : "";
   const a = link({ page: "settings" }, { class: "settings-link" }, icon(SETTINGS_ICON, "back-icon"), problem && h("span", { class: "badge" }));
@@ -587,16 +588,20 @@ function play(deck: Deck, quiz: Quiz, questions: Question[]) {
       else if (answered && e.key === "Enter" && document.activeElement?.tagName !== "BUTTON") advance();
     };
 
+    // the question on top; the answers and the feedback below (at the bottom of the screen on phones)
     show(
       quizBar,
-      quiz.kind !== "which" && h("p", { class: "question" }, `${quiz.kind === "type" ? "Type the" : "Which"} ${fieldName(deck, quiz.answer)}?`),
-      quiz.kind === "which"
-        ? h("div", { class: "prompt which" }, `Which one ${q.prompt}?`)
-        : h("div", { class: "prompt" }, value(q.prompt)),
-      quiz.kind === "type" ? form : h("div", { class: buttons.length > 4 ? "choices many" : "choices" }, ...buttons),
-      feedback,
-      // image credits (e.g. PhyloPic licenses require attribution); only shown under a picture prompt
-      quiz.kind !== "which" && deck.cards[q.card]?.credit && isSvg(q.prompt) ? h("p", { class: "credit muted" }, `Image: ${deck.cards[q.card]!.credit}`) : "",
+      h(
+        "div",
+        { class: "quiz" },
+        quiz.kind !== "which" && h("p", { class: "question" }, `${quiz.kind === "type" ? "Type the" : "Which"} ${fieldName(deck, quiz.answer)}?`),
+        quiz.kind === "which"
+          ? h("div", { class: "prompt which" }, `Which one ${q.prompt}?`)
+          : h("div", { class: "prompt" }, value(q.prompt)),
+        // image credits (e.g. PhyloPic licenses require attribution); only shown under a picture prompt
+        quiz.kind !== "which" && deck.cards[q.card]?.credit && isSvg(q.prompt) ? h("p", { class: "credit muted" }, `Image: ${deck.cards[q.card]!.credit}`) : "",
+        h("div", { class: "answers" }, quiz.kind === "type" ? form : h("div", { class: buttons.length > 4 ? "choices many" : "choices" }, ...buttons), feedback),
+      ),
     );
     if (quiz.kind === "type") input.focus();
   };
@@ -740,12 +745,12 @@ function browse(deck: Deck) {
 
   show(
     topBar(deck.title, count),
-    h("div", { class: "browse-tools" }, search, sortFields.length > 0 && h("label", { class: "sort muted" }, "Sort ", sort)),
+    h("div", { class: "toolbar" }, search, sortFields.length > 0 && h("label", { class: "sort muted" }, "Sort ", sort)),
     ...chipFieldsets,
     grid,
     dialog,
   );
-  search.focus();
+  if (matchMedia("(pointer: fine)").matches) search.focus(); // not on phones: it would open the keyboard
 }
 
 /** Genealogy of a deck with a `tree:` header, as an indented tree (children in deck order). */

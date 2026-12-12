@@ -33,7 +33,11 @@ body { margin: 0; }
 h1 { font-size: 1.6rem; font-weight: 800; }
 h2 { font-weight: 800; }
 .progress { font-variant-numeric: tabular-nums; }
-main { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
+main {
+  max-width: 44rem; margin: 0 auto;
+  /* viewport-fit=cover: keep clear of notches and system bars */
+  padding: max(1.5rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) 4rem max(1.25rem, env(safe-area-inset-left));
+}
 
 h1, h2 { margin: 0 0 1rem; }
 .muted { color: var(--muted); }
@@ -145,6 +149,13 @@ button.link:hover { text-decoration: underline; }
 .choices button.ko { background: var(--ko-bg); border-color: var(--ko-lip); color: var(--ko); --lip-color: var(--ko-lip); }
 .choices button:disabled { cursor: default; }
 
+/* phones: the screen's full height, answers at the bottom (the keyboard pushes them up) */
+@media (max-width: 40rem) {
+  main:has(.quiz) { display: flex; flex-direction: column; min-block-size: 100dvh; box-sizing: border-box; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+  .quiz { flex: 1; display: flex; flex-direction: column; }
+  .answers { margin-top: auto; padding-top: 1rem; }
+  .prompt { min-height: 9rem; }
+}
 .feedback { min-height: 3rem; margin-top: 1rem; display: flex; justify-content: space-between; align-items: center; }
 .feedback .ok { color: var(--ok); font-weight: 800; }
 .feedback .ko { color: var(--ko); font-weight: 800; }
@@ -200,9 +211,21 @@ img[src^="data:image/svg"] { object-fit: contain; }
 /* browse: all cards of a deck */
 input[type="search"] { font: inherit; width: 100%; box-sizing: border-box; padding: 0.7rem 1rem; border-radius: var(--radius); border: 2px solid var(--border); background: var(--field); color: inherit; margin-bottom: 1rem; }
 input[type="search"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-/* browse: search + sort on one line (wraps on narrow screens) */
-.browse-tools { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin-bottom: 1rem; }
-.browse-tools input[type="search"] { flex: 1 1 16rem; width: auto; margin: 0; }
+/* toolbar: filter (+ settings on home, sort in browse); under the title, or at the bottom on phones */
+.toolbar { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 1rem; }
+.toolbar input[type="search"] { flex: 1; min-width: 0; width: auto; margin: 0; }
+.toolbar .settings-link { margin: 0; }
+@media (max-width: 40rem) {
+  .toolbar {
+    position: fixed; inset-inline: 0; bottom: 0; z-index: 1; margin: 0;
+    background: var(--bg); border-top: 2px solid var(--border);
+    padding: 0.6rem max(0.75rem, env(safe-area-inset-right)) max(0.6rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
+  }
+  /* room to scroll the last rows out from under it; focused elements too */
+  main:has(.toolbar) { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+  html:has(.toolbar) { scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  .toolbar .sort { flex: none; }
+}
 .sort { display: inline-flex; align-items: center; gap: 0.5rem; }
 select { font: inherit; color: inherit; background: var(--field); border: 2px solid var(--border); border-radius: 0.8rem; padding: 0.55rem 0.7rem; }
 select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -321,7 +344,7 @@ button.bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .bar small { font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 
 /* home: settings at the top right, a red dot when a sync failed or a deck is broken */
-.settings-link { position: relative; margin-left: auto; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; color: var(--muted); }
+.settings-link { position: relative; flex: none; margin-left: auto; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; color: var(--muted); }
 .settings-link:hover { background: var(--hover); }
 .badge { position: absolute; top: 0.45rem; right: 0.45rem; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--ko); border: 2px solid var(--bg); }
 
