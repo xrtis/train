@@ -119,6 +119,7 @@ src/tree.ts   family tree from a deck's tree: header
 src/timeline.ts  date/period parsing and timeline layout (lanes, ticks)
 src/server.ts Bun server (bun dev): the web app with hot reload
 web/          client (vanilla TS, bundled by Bun); web/carousel.ts: the browse carousel
+web/routes.ts screens as URLs (#/folder/deck/quiz/2): back/forward, reload and bookmarks work
 web/github.ts decks from a GitHub repo: sync, offline copy (IndexedDB)
 web/sw.ts     service worker of the built app (offline)
 scripts/build.ts   builds dist/ (app, manifest, icons, CSP, service worker)

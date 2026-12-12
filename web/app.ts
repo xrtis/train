@@ -5,7 +5,8 @@ import { buildTree, type TreeNode } from "../src/tree.ts";
 import { formatSpan, formatYear, layoutTimeline, ticks } from "../src/timeline.ts";
 import { carousel } from "./carousel.ts";
 import { cachedFiles, forget, getSource, lastSync, sync, type GitHubSource } from "./github.ts";
-import { ancestors, folderName, folderOf, listFolder, type Folder } from "../src/folders.ts";
+import { folderName, folderOf, listFolder, type Folder } from "../src/folders.ts";
+import { HOME, parentOf, parseHash, toHash, type Route } from "./routes.ts";
 
 const app = document.getElementById("app")!;
 const SIZES = [10, 20, 50, 0]; // 0 = whole deck
@@ -13,7 +14,6 @@ const CHOICES = [4, 6, 8, 10];
 let roundSize = 10;
 let nChoices = 4;
 let deckFilter = ""; // home filter text, kept while navigating
-let folder = ""; // folder shown on home ("" = decks/)
 const newRound = (deck: Deck, quiz: Quiz, cards?: number[]) =>
   buildRound(deck, quiz, cards ? { cards, nChoices } : { size: roundSize, nChoices });
 // keys 1–9 pick choices 1–9, 0 picks the 10th
@@ -21,7 +21,6 @@ const keyLabel = (n: number) => String((n + 1) % 10);
 let decks: Deck[] = [];
 let deckErrors: string[] = []; // decks that couldn't be read, one message each
 let syncMessage = ""; // GitHub sync in progress or failed ("" = fine)
-let onHome = false; // re-render home when a background sync brings new decks
 let onKey: ((e: KeyboardEvent) => void) | null = null;
 
 document.addEventListener("keydown", (e) => onKey?.(e));
@@ -40,10 +39,7 @@ function h<K extends keyof HTMLElementTagNameMap>(
   for (const c of children) if (c) el.append(c);
   return el;
 }
-const show = (...nodes: Child[]) => {
-  onHome = false;
-  app.replaceChildren(...nodes.filter((n): n is Node | string => !!n));
-};
+const show = (...nodes: Child[]) => app.replaceChildren(...nodes.filter((n): n is Node | string => !!n));
 
 /** Render a field value: inline SVG, picture link, emoji (flags), or plain text. */
 function value(v: string): Node {
@@ -56,6 +52,8 @@ function value(v: string): Node {
 // Small outline icons (24×24, stroke = currentColor), built as SVG elements.
 const FOLDER_ICON = "M3 7.5A1.5 1.5 0 0 1 4.5 6h4.4l2 2h8.6A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z";
 const CHEVRON_ICON = "M9.5 6.5 15 12l-5.5 5.5";
+const BACK_ICON = "M19 12H5m6-6-6 6 6 6";
+const CLOSE_ICON = "M6 6l12 12M18 6 6 18";
 function icon(d: string, cls: string): SVGSVGElement {
   const NS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(NS, "svg");
@@ -66,6 +64,94 @@ function icon(d: string, cls: string): SVGSVGElement {
   path.setAttribute("d", d);
   svg.append(path);
   return svg;
+}
+
+// --- navigation: one URL per screen (web/routes.ts) -------------------------------------------
+let route: Route = HOME;
+let depth = history.state?.depth ?? 0; // this history entry's distance from where the app was opened
+history.replaceState({ depth }, "");
+history.scrollRestoration = "manual"; // screens are rebuilt: scroll positions are restored by hand
+const scrollTops = new Map<number, number>(); // by depth
+
+const findDeck = (id: string) => decks.find((d) => d.id === id);
+
+/** Open a screen in a new history entry (remembering the screen it came from), or in place of the current one. */
+function go(to: Route, replace = false) {
+  scrollTops.set(depth, scrollY);
+  const from = replace ? history.state?.from : toHash(route);
+  if (!replace) depth++;
+  history[replace ? "replaceState" : "pushState"]({ depth, from }, "", toHash(to));
+  render();
+  scrollTo(0, 0);
+}
+
+/**
+ * ← goes up. When the previous screen is above this one (its parent, or home where a search
+ * found this deck), that's history.back(), so the browser's back and ← agree. Otherwise (a deep
+ * link, a bookmark) this screen is replaced by its parent: ← never leads down or sideways.
+ */
+function back() {
+  const from = history.state?.from;
+  for (let r = route; r.page !== "home" || r.folder; ) {
+    r = parentOf(r);
+    if (toHash(r) === from) return history.back();
+  }
+  go(parentOf(route), true);
+}
+
+// back/forward (button, Android gesture): rebuild that screen, its scroll position, and focus
+// on the link that led to the screen we just left
+window.addEventListener("popstate", (e: PopStateEvent) => {
+  const left = toHash(route);
+  depth = e.state?.depth ?? 0;
+  render();
+  scrollTo(0, scrollTops.get(depth) ?? 0);
+  app.querySelector<HTMLElement>(`a[href="${CSS.escape(left)}"]`)?.focus({ preventScroll: true });
+});
+
+/** A link to a screen: a real <a href>, so long-press and Ctrl/⌘-click open it in a new tab. */
+function link(to: Route, props: Partial<HTMLAnchorElement> & { class?: string }, ...children: Child[]) {
+  const a = h("a", { ...props, href: toHash(to) }, ...children);
+  a.onclick = (e) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    go(to);
+  };
+  return a;
+}
+
+function titleOf(r: Route): string {
+  if (r.page === "home") return r.folder ? folderTitle(r.folder) : "Decks";
+  if (r.page === "source") return "Deck source";
+  const deck = findDeck(r.deck);
+  if (!deck) return "Decks";
+  if (r.page === "quiz") return deck.quizzes[r.quiz] ? `${label(deck, deck.quizzes[r.quiz]!)} · ${deck.title}` : deck.title;
+  if (r.page === "deck") return deck.title;
+  return `${{ browse: "Browse", tree: "Family tree", timeline: "Timeline" }[r.page]} · ${deck.title}`;
+}
+
+/** Show the screen for the current URL. */
+function render() {
+  route = parseHash(location.hash, (id) => !!findDeck(id));
+  onKey = null;
+  document.title = route.page === "home" && !route.folder ? "Brain" : `${titleOf(route)} · Brain`;
+  if (route.page === "home") return home(route.folder);
+  if (route.page === "source") return sourcePage();
+  const deck = findDeck(route.deck)!;
+  if (route.page === "deck") return deckPage(deck);
+  if (route.page === "browse") return browse(deck);
+  if (route.page === "tree" && deck.tree) return familyTree(deck);
+  if (route.page === "timeline" && deck.timeline) return timeline(deck);
+  if (route.page === "quiz" && deck.quizzes[route.quiz]) return play(deck, deck.quizzes[route.quiz]!, newRound(deck, deck.quizzes[route.quiz]!));
+  go({ page: "deck", deck: deck.id }, true); // a view this deck doesn't have
+}
+
+/** The bar on top of every screen but home: ← (back to the screen above) and the title. */
+function topBar(title: Child, ...extra: Child[]) {
+  const b = h("button", { class: "back" }, icon(BACK_ICON, "back-icon"));
+  b.setAttribute("aria-label", `Back to ${titleOf(parentOf(route))}`);
+  b.onclick = back;
+  return h("header", { class: "top-bar" }, b, h("h1", {}, title), ...extra);
 }
 
 /** "history/france" → "France" (folder names are shown capitalised). */
@@ -82,28 +168,20 @@ const label = (deck: Deck, q: Quiz) => {
 
 // --- screens ---------------------------------------------------------------
 /** A folder of decks: breadcrumb, sub-folders, its decks. Filtering searches every folder. */
-function home(path = folder) {
-  onKey = null;
-  folder = path;
-
+function home(folder: string) {
   const deckButton = (deck: Deck, withPath: boolean) => {
     const name = h("span", {}, deck.title);
     if (withPath && folderOf(deck.id)) name.append(" ", h("span", { class: "path muted" }, folderOf(deck.id)));
-    const b = h("button", {}, name, h("span", { class: "count muted" }, String(deck.cards.length)));
-    b.onclick = () => deckPage(deck);
-    return b;
+    return link({ page: "deck", deck: deck.id }, {}, name, h("span", { class: "count muted" }, String(deck.cards.length)), icon(CHEVRON_ICON, "chevron"));
   };
-  const folderButton = (f: Folder) => {
-    const b = h(
-      "button",
+  const folderButton = (f: Folder) =>
+    link(
+      { page: "home", folder: f.path },
       { class: "folder" },
       h("span", { class: "folder-name" }, icon(FOLDER_ICON, "folder-icon"), folderTitle(f.path)),
       h("span", { class: "count muted" }, `${f.decks} ${f.decks === 1 ? "deck" : "decks"}`),
       icon(CHEVRON_ICON, "chevron"),
     );
-    b.onclick = () => home(f.path);
-    return b;
-  };
 
   const list = h("nav", { class: "deck-list" });
   list.setAttribute("aria-label", "Decks");
@@ -125,19 +203,7 @@ function home(path = folder) {
   search.oninput = render;
   render();
 
-  let heading: Child = h("h1", {}, "Pick a deck");
-  if (folder) {
-    const crumbs = h("nav", { class: "crumbs" });
-    crumbs.setAttribute("aria-label", "Folders");
-    for (const [i, p] of ["", ...ancestors(folder)].entries()) {
-      const b = h("button", { class: "link" }, i ? folderTitle(p) : "Decks");
-      b.onclick = () => home(p);
-      crumbs.append(b, " / ");
-    }
-    heading = h("header", {}, crumbs, h("h1", {}, folderTitle(folder)));
-  }
-  show(heading, search, list, empty, sourceFooter());
-  onHome = true;
+  show(folder ? topBar(folderTitle(folder)) : h("header", { class: "top-bar" }, h("h1", {}, "Decks")), search, list, empty, sourceFooter());
 }
 
 // --- where decks come from -------------------------------------------------------------------
@@ -149,16 +215,16 @@ function setDecks(set: DeckSet) {
 }
 
 async function start() {
-  if (!getSource()) return sourcePage();
+  if (!getSource()) return go({ page: "source" }, true);
   const files = await cachedFiles();
   if (files.length) {
     setDecks(parseDecks(files));
-    home();
+    render();
     void syncNow();
   } else {
     show(h("p", { class: "muted" }, "Downloading decks…"));
     await syncNow();
-    home();
+    render();
   }
 }
 
@@ -167,7 +233,7 @@ async function syncNow() {
   const src = getSource();
   if (!src) return;
   syncMessage = "Syncing…";
-  if (onHome) home();
+  if (route.page === "home") render();
   try {
     const { files, changed } = await sync(src);
     if (changed || !decks.length) setDecks(parseDecks(files));
@@ -175,7 +241,7 @@ async function syncNow() {
   } catch (e) {
     syncMessage = (e as Error).message;
   }
-  if (onHome) home();
+  if (route.page === "home") render();
 }
 
 const timeAgo = (ms: number) => {
@@ -189,8 +255,7 @@ const timeAgo = (ms: number) => {
 /** Home footer: broken decks, where decks come from, Sync and Deck source buttons. */
 function sourceFooter() {
   const src = getSource();
-  const settings = h("button", { class: "link" }, "Deck source");
-  settings.onclick = () => sourcePage();
+  const settings = link({ page: "source" }, {}, "Deck source");
   const syncButton = src && h("button", { class: "link" }, "Sync");
   if (syncButton) {
     syncButton.disabled = syncMessage === "Syncing…";
@@ -212,7 +277,6 @@ function sourceFooter() {
 
 /** Set up the GitHub repo the decks come from (fine-grained token, read-only). */
 function sourcePage() {
-  onKey = null;
   const src = getSource();
   const input = (props: Partial<HTMLInputElement>) =>
     h("input", { autocomplete: "off", autocapitalize: "off", spellcheck: false, ...props });
@@ -247,7 +311,8 @@ function sourcePage() {
       const { files } = await sync(next); // saves the source only if it works
       setDecks(parseDecks(files));
       syncMessage = "";
-      home("");
+      if (depth > 0) back();
+      else go(HOME, true);
     } catch (err) {
       status.textContent = (err as Error).message;
       save.disabled = false;
@@ -263,11 +328,6 @@ function sourcePage() {
     h("li", {}, "Permissions → Repository → Contents: Read-only. Pick an expiry date."),
     h("li", {}, "Paste it below. Each .md file under the folder is a deck (README.md files are skipped)."),
   );
-  let back: Child = null;
-  if (decks.length || src) {
-    back = h("button", {}, "← Decks");
-    (back as HTMLButtonElement).onclick = () => home();
-  }
   let forgetButton: Child = null;
   if (src) {
     forgetButton = h("button", {}, "Forget the token and the downloaded decks");
@@ -279,20 +339,19 @@ function sourcePage() {
       await start();
     };
   }
-  show(h("div", { class: "browse-bar" }, back, h("h1", {}, "Deck source")), help, form, forgetButton);
+  show(src ? topBar("Deck source") : h("header", { class: "top-bar" }, h("h1", {}, "Deck source")), help, form, forgetButton);
   if (!src) repo.focus();
 }
 
 /** One deck: views to explore it (browse, tree, timeline), then quiz (round settings + modes). */
 function deckPage(deck: Deck) {
-  onKey = null;
   const options = (text: string, values: number[], current: number, set: (n: number) => void) => {
     const row = h("div", { class: "sizes" }, h("span", { class: "muted" }, text));
     for (const n of values) {
       const b = h("button", { textContent: n ? String(n) : "All", className: n === current ? "primary" : "" });
       b.onclick = () => {
         set(n);
-        deckPage(deck);
+        render();
       };
       row.append(b);
     }
@@ -301,27 +360,15 @@ function deckPage(deck: Deck) {
 
   const views = h("nav", { class: "stack" });
   views.setAttribute("aria-label", `Explore ${deck.title}`);
-  const view = (text: string, open: (d: Deck) => void) => {
-    const b = h("button", {}, text);
-    b.onclick = () => open(deck);
-    views.append(b);
-  };
-  view("Browse", browse);
-  if (deck.tree) view("Family tree", familyTree);
-  if (deck.timeline) view("Timeline", timeline);
+  views.append(link({ page: "browse", deck: deck.id }, {}, "Browse"));
+  if (deck.tree) views.append(link({ page: "tree", deck: deck.id }, {}, "Family tree"));
+  if (deck.timeline) views.append(link({ page: "timeline", deck: deck.id }, {}, "Timeline"));
 
   const modes = h("div", { class: "stack" });
-  for (const quiz of deck.quizzes) {
-    const b = h("button", {}, label(deck, quiz));
-    b.onclick = () => play(deck, quiz, newRound(deck, quiz));
-    modes.append(b);
-  }
-  const parent = folderOf(deck.id);
-  const back = h("button", {}, `← ${parent ? folderTitle(parent) : "Decks"}`);
-  back.onclick = () => home(parent);
+  deck.quizzes.forEach((quiz, i) => modes.append(link({ page: "quiz", deck: deck.id, quiz: i }, {}, label(deck, quiz))));
 
   show(
-    h("header", { class: "browse-bar" }, back, h("h1", {}, deck.title, " ", h("span", { class: "count muted" }, String(deck.cards.length)))),
+    topBar(deck.title, h("span", { class: "count muted" }, String(deck.cards.length))),
     h("h2", { class: "modes-title" }, "Explore"),
     views,
     h("h2", { class: "modes-title" }, "Quiz"),
@@ -339,15 +386,19 @@ function deckPage(deck: Deck) {
 function play(deck: Deck, quiz: Quiz, questions: Question[]) {
   const missed: Question[] = [];
   let i = 0;
-  // top bar: leave the round (back to the deck page) and the score so far
-  const back = h("button", {}, `← ${deck.title}`);
-  back.onclick = () => deckPage(deck);
-  const progress = h("span", { class: "progress muted" });
+  // top bar: ✕ leaves the round, a bar fills up as questions are answered
+  const quit = h("button", { class: "back" }, icon(CLOSE_ICON, "back-icon"));
+  quit.setAttribute("aria-label", `Quit, back to ${deck.title}`);
+  quit.onclick = back;
+  const bar = h("progress", { max: questions.length, value: 0 });
+  const progress = h("span", { class: "visually-hidden" });
+  const quizBar = h("header", { class: "top-bar quiz-bar" }, quit, bar, progress);
 
   const next = () => {
     if (i >= questions.length) return results(deck, quiz, questions.length, missed);
     const q = questions[i]!;
-    progress.textContent = `${i + 1} / ${questions.length} · ${i - missed.length} ✓`;
+    bar.value = i;
+    progress.textContent = `Question ${i + 1} of ${questions.length}, ${i - missed.length} right so far`;
     let answered = false;
 
     const feedback = h("div", { class: "feedback" });
@@ -406,7 +457,7 @@ function play(deck: Deck, quiz: Quiz, questions: Question[]) {
     };
 
     show(
-      h("div", { class: "browse-bar" }, back, progress),
+      quizBar,
       quiz.kind !== "which" && h("p", { class: "question" }, `${quiz.kind === "type" ? "Type the" : "Which"} ${fieldName(deck, quiz.answer)}?`),
       quiz.kind === "which"
         ? h("div", { class: "prompt which" }, `Which one ${q.prompt}?`)
@@ -443,9 +494,6 @@ function cardView(deck: Deck, card: Record<string, string>) {
  * fields are left out, any field but svg/tags can sort, and category and tags fields get filter chips.
  */
 function browse(deck: Deck) {
-  onKey = null;
-  const back = h("button", {}, `← ${deck.title}`);
-  back.onclick = () => deckPage(deck);
   const search = h("input", { type: "search", placeholder: "Filter…", autocomplete: "off" });
   search.setAttribute("aria-label", `Filter ${deck.title}`);
   const count = h("span", { class: "muted" });
@@ -563,7 +611,7 @@ function browse(deck: Deck) {
   filter();
 
   show(
-    h("div", { class: "browse-bar" }, back, h("h1", {}, deck.title), count),
+    topBar(deck.title, count),
     h("div", { class: "browse-tools" }, search, sortFields.length > 0 && h("label", { class: "sort muted" }, "Sort ", sort), carouselButton),
     ...chipFieldsets,
     grid,
@@ -574,9 +622,6 @@ function browse(deck: Deck) {
 
 /** Genealogy of a deck with a `tree:` header, as an indented tree (children in deck order). */
 function familyTree(deck: Deck) {
-  onKey = null;
-  const back = h("button", {}, `← ${deck.title}`);
-  back.onclick = () => deckPage(deck);
   const { node, parent } = deck.tree!;
   // details: the deck's quizzed fields, besides the name and the parent (e.g. règne, royaume)
   const details = [...new Set(deck.quizzes.flatMap((q) => (q.kind === "which" ? [] : [q.ask, q.answer])))].filter(
@@ -592,14 +637,11 @@ function familyTree(deck: Deck) {
       n.children.length > 0 && h("ul", {}, ...n.children.map(person)),
     );
   };
-  show(h("div", { class: "browse-bar" }, back, h("h1", {}, deck.title)), h("ul", { class: "tree" }, ...buildTree(deck).map(person)));
+  show(topBar(deck.title), h("ul", { class: "tree" }, ...buildTree(deck).map(person)));
 }
 
 /** "Fresque": one lane per group (e.g. realm), one bar per card, on a shared year axis. */
 function timeline(deck: Deck) {
-  onKey = null;
-  const back = h("button", {}, `← ${deck.title}`);
-  back.onclick = () => deckPage(deck);
   const t = layoutTimeline(deck);
   if (!t) return show(h("p", {}, "No dates to show."));
   const pxYear = Math.max(4, Math.min(40, 1100 / Math.max(1, t.end - t.start)));
@@ -644,7 +686,7 @@ function timeline(deck: Deck) {
   });
   const inner = h("div", { class: "timeline-inner" }, ...grid, ...lanes);
   inner.style.width = `${(t.end - t.start) * pxYear + 260}px`; // room for the last labels and dates
-  show(h("div", { class: "browse-bar" }, back, h("h1", {}, deck.title)), h("div", { class: "timeline" }, inner), pop);
+  show(topBar(deck.title), h("div", { class: "timeline" }, inner), pop);
 }
 
 function results(deck: Deck, quiz: Quiz, total: number, missed: Question[]) {
@@ -654,13 +696,13 @@ function results(deck: Deck, quiz: Quiz, total: number, missed: Question[]) {
   again.onclick = () => play(deck, quiz, newRound(deck, quiz));
   const retry = h("button", {}, `Retry ${missed.length} missed`);
   retry.onclick = () => play(deck, quiz, newRound(deck, quiz, [...new Set(missed.map((m) => m.card))]));
-  const back = h("button", {}, deck.title);
-  back.onclick = () => deckPage(deck);
+  const done = h("button", {}, deck.title);
+  done.onclick = back;
 
   show(
     h("h1", {}, `${score} / ${total} ${score === total ? "🎉" : ""}`),
     h("p", { class: "muted" }, `${deck.title} · ${label(deck, quiz)}`),
-    h("div", { class: "row" }, again, missed.length > 0 && retry, back),
+    h("div", { class: "row" }, again, missed.length > 0 && retry, done),
     missed.length > 0 && h("h2", { class: "missed-title" }, "Missed"),
     h("ul", { class: "missed" }, ...missed.map((m) => h("li", {}, quiz.kind !== "which" ? value(m.prompt) : `${m.prompt}:`, "→", value(m.answer)))),
   );
