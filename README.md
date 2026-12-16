@@ -132,11 +132,54 @@ has: feathers?
   displayed through `<img>`, so it can't run scripts.
 - `credit:` (optional): attribution shown under a picture prompt.
 
+## Quiz format (`type: quiz`)
+
+A quiz file holds written questions instead of cards: each `## heading` is a question, its choices a
+Markdown task list, `[x]` marking the right ones. It sits among the decks (same folders, same sync);
+its page has one quiz, no Explore.
+
+```md
+---
+title: World trivia
+type: quiz
+mode: [select, input]        # pick or type, chosen on the start sheet (the first is the default)
+---
+
+## What is the capital of Australia?
+- [ ] Sydney
+- [x] Canberra
+- [ ] Melbourne
+
+> Canberra was built as a compromise.
+
+## Which of these are prime?
+- [x] 2
+- [ ] 9
+- [x] 13
+
+## Smallest first?
+1. [ ] Ant
+2. [x] Mouse
+3. [ ] Horse
+```
+
+- **Header**: `title:`, `icon:` (optional, as for decks), `type: quiz`, and `mode:` `select` (default),
+  `input`, or both as a list.
+- **Choices**: `- [ ]` wrong, `- [x]` right; at least one of each. `- ` lists are shuffled every round,
+  numbered ones (`1. [ ]`) keep their order ("All of the above", scales).
+- **Several `[x]`**: picking, "Choose N", then Check: right only when exactly the right ones are
+  picked. Typing: the other right ones are shown and you type the missing one (a random one each
+  round).
+- **Typed answers** are compared as for decks (case, accents, punctuation ignored). A picture can't be
+  typed: a right choice that is one is an error with `mode: input`.
+- `> …` (optional): an explanation, shown after a wrong answer.
+- **Rounds**: questions shuffled, up to the round size; missed ones listed in results, with Retry.
+
 ## Layout
 
 ```
 src/deck.ts   deck parser
-src/quiz.ts   builds rounds (questions + choices)
+src/quiz.ts   builds rounds (questions + choices), from cards or from a quiz file's questions
 src/fields.ts   field types: validation, browse sort order
 src/lang.ts   language fields ("fr", "ko"): which names are languages, their own names
 src/folders.ts  deck folders: listing a folder, breadcrumb paths

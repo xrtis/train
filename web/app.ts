@@ -1,5 +1,5 @@
-import { askOf, fieldLang, fieldName, fieldType, isHidden, isImageUrl, isSvg, parseDecks, parseTags, quizPairs, typeable, type AnswerType, type Ask, type Deck, type DeckSet, type Quiz } from "../src/deck.ts";
-import { buildRound, isCorrect, type Question } from "../src/quiz.ts";
+import { askOf, fieldLang, fieldName, fieldType, isHidden, isImageUrl, isSvg, parseDecks, parseTags, quizPairs, typeable, type AnswerType, type Ask, type Deck, type DeckSet, type Quiz, type QuizItem } from "../src/deck.ts";
+import { buildItemRound, buildRound, isCorrect, isPicked, type Question } from "../src/quiz.ts";
 import { describeSlice, groupedCount, groupFields, groupsOf, orderedCards, parseSlice, sliceCards, sliceOptions, sortFields, STEP, stretch, type Slice } from "../src/slice.ts";
 import { buildTree, type TreeNode } from "../src/tree.ts";
 import { formatSpan, formatYear, layoutTimeline, ticks } from "../src/timeline.ts";
@@ -79,8 +79,14 @@ function asksOf(deck: Deck, n: number, s = setupOf(deck, n)): Ask[] {
   if (s.type === "input" && canType(deck, quiz, s)) return pairs.filter(([f, t]) => typeable(deck, f, t)).map(([f, t]) => askOf(deck, f, t, "input"));
   return pairs.map(([f, t]) => askOf(deck, f, t, "select"));
 }
-/** A round of quiz n on the deck's slice (or on given cards: the missed ones); wrong choices from the slice first. */
+/** A quiz file's way to answer: the learner's (pick or type) when it has both, else its own. */
+const itemType = (deck: Deck): AnswerType => (deck.modes.length > 1 ? (prefs.answer === "type" ? "input" : "select") : deck.modes[0]!);
+/** How many cards, or questions in a quiz file. */
+const sizeOf = (deck: Deck) => (deck.kind === "quiz" ? deck.items.length : deck.cards.length);
+/** A round of quiz n on the deck's slice (or on given cards: the missed ones); wrong choices from the slice first.
+ * A quiz file: its questions (or the missed ones), up to the round size. */
 const newRound = (deck: Deck, n: number, cards?: number[]) => {
+  if (deck.kind === "quiz") return buildItemRound(deck, itemType(deck), { items: cards, size: cards ? undefined : prefs.roundSize || undefined });
   const slice = sliceCards(deck, sliceOf(deck));
   return buildRound(deck, asksOf(deck, n), { cards: cards ?? slice, pool: slice, size: cards ? undefined : prefs.roundSize || undefined, nChoices: prefs.nChoices });
 };
@@ -212,6 +218,7 @@ function titleOf(r: Route): string {
   if (r.page === "settings") return "Settings";
   const deck = findDeck(r.deck);
   if (!deck) return "Decks";
+  if (deck.kind === "quiz") return deck.title;
   if (r.page === "quiz") return deck.quizzes[r.quiz] ? `${roundLabel(deck, r.quiz)} · ${deck.title}` : deck.title;
   if (r.page === "deck") return deck.title;
   return `${{ browse: "Browse", tree: "Family tree", timeline: "Timeline" }[r.page]} · ${deck.title}`;
@@ -226,6 +233,11 @@ function render() {
   if (route.page === "home") return home(route.folder);
   if (route.page === "settings") return settingsPage();
   const deck = findDeck(route.deck)!;
+  if (deck.kind === "quiz") {
+    if (route.page === "deck") return quizPage(deck);
+    if (route.page === "quiz" && route.quiz === 0) return play(deck, 0, newRound(deck, 0));
+    return go({ page: "deck", deck: deck.id }, true);
+  }
   if (route.page === "deck") return deckPage(deck);
   if (route.page === "browse") return browse(deck);
   if (route.page === "tree" && deck.tree) return familyTree(deck);
@@ -294,7 +306,7 @@ function home(folder: string) {
   const deckButton = (deck: Deck, withPath: boolean) => {
     const name = h("span", {}, deck.title);
     if (withPath && folderOf(deck.id)) name.append(" ", h("span", { class: "path muted" }, folderOf(deck.id)));
-    const a = link({ page: "deck", deck: deck.id }, {}, deckTile(deck), name, h("span", { class: "count muted" }, String(deck.cards.length)), icon(CHEVRON_ICON, "chevron"));
+    const a = link({ page: "deck", deck: deck.id }, {}, deckTile(deck), name, h("span", { class: "count muted" }, String(sizeOf(deck))), icon(CHEVRON_ICON, "chevron"));
     a.style.setProperty("--hue", String(hueOf(deck.id)));
     return a;
   };
@@ -543,6 +555,63 @@ function deckPage(deck: Deck) {
   );
 }
 
+/** A quiz file ("type: quiz"): its written questions as one quiz, opening its start sheet. */
+function quizPage(deck: Deck) {
+  const n = deck.items.length;
+  const how = deck.modes.length > 1 ? "Multiple choice or type" : deck.modes[0] === "input" ? "Type the answer" : "Multiple choice";
+  const b = h(
+    "button",
+    { class: "quiz-card" },
+    h("span", { class: "thumb" }, h("span", { class: "thumb-text" }, "?")),
+    h("span", { class: "quiz-name" }, h("strong", {}, `${n} ${n === 1 ? "question" : "questions"}`), h("small", { class: "muted" }, how)),
+    icon(CHEVRON_ICON, "chevron"),
+  );
+  b.onclick = () => itemSheet(deck);
+  show(topBar(deck.title, h("span", { class: "count muted" }, String(n))), h("div", { class: "modes-head" }, h("h2", { class: "modes-title" }, "Quiz")), h("div", { class: "quiz-list" }, b));
+}
+
+/** Bottom sheet before a quiz file's round: pick or type (when it has both), questions, Start. */
+function itemSheet(deck: Deck) {
+  const title = h("h1", { id: "sheet-title" }, deck.title);
+  let type = itemType(deck);
+  const start = h("button", { class: "primary start", value: "start", autofocus: true });
+  const update = () => {
+    const count = prefs.roundSize ? Math.min(prefs.roundSize, deck.items.length) : deck.items.length;
+    start.textContent = `Start · ${count} ${count === 1 ? "question" : "questions"}`;
+  };
+  const answer = deck.modes.length > 1 && segmented<AnswerType>("Answer", "answer", [["select", "Multiple choice"], ["input", "Type"]], type, (v) => (type = v));
+  const size = segmented("Questions", "size", SIZES.map((n) => [n, n ? String(n) : "All"] as [number, string]), prefs.roundSize, (n) => {
+    prefs.roundSize = n;
+    update();
+  });
+  update();
+  const form = h("form", { method: "dialog" }, h("div", { class: "sheet-body" }, answer, size), h("div", { class: "sheet-foot" }, start));
+  const dialog = h("dialog", { class: "sheet" }, title, form);
+  dialog.setAttribute("aria-labelledby", title.id);
+  dialog.setAttribute("closedby", "any");
+  dialog.addEventListener("close", () => {
+    const started = dialog.returnValue === "start";
+    dialog.returnValue = "";
+    dialog.remove();
+    if (deck.modes.length > 1) prefs.answer = type === "input" ? "type" : "pick";
+    savePrefs();
+    if (started) go({ page: "quiz", deck: deck.id, quiz: 0 });
+  });
+  app.append(dialog);
+  dialog.showModal();
+}
+
+/** A quiz file's question as in results: the question, its choices (the right ones ticked), the explanation. */
+function itemView(item: QuizItem) {
+  return h(
+    "article",
+    { class: "card item" },
+    h("h3", {}, item.question),
+    h("ul", { class: "item-choices" }, ...item.choices.map((c) => h("li", { class: c.right ? "ok" : "muted" }, c.right ? "✓ " : "", value(c.text)))),
+    item.explain && h("p", { class: "muted" }, item.explain),
+  );
+}
+
 /** Radios as a row of buttons. */
 function segmented<T extends string | number>(legend: string, name: string, options: [T, string][], current: T, set: (v: T) => void) {
   const fs = h("fieldset", { class: "segmented" }, h("legend", {}, legend));
@@ -746,7 +815,7 @@ function startSheet(deck: Deck, n: number) {
   // the real number of questions: the slice's cards that can be asked (those with a tag, for "which one"), up to the round size
   const update = () => {
     const asks = asksOf(deck, n, setup);
-    const askable = (i: number) => asks.some((a) => (a.kind === "which" ? parseTags(deck.cards[i]![a.tags]).yes.length > 0 : !!deck.cards[i]![a.ask] && !!deck.cards[i]![a.answer]));
+    const askable = (i: number) => asks.some((a) => (a.kind === "which" ? parseTags(deck.cards[i]![a.tags]).yes.length > 0 : a.kind !== "item" && !!deck.cards[i]![a.ask] && !!deck.cards[i]![a.answer]));
     const asked = sliceCards(deck, sliceOf(deck)).filter(askable);
     const count = prefs.roundSize ? Math.min(prefs.roundSize, asked.length) : asked.length;
     start.textContent = `Start · ${count} ${count === 1 ? "question" : "questions"}`;
@@ -822,7 +891,8 @@ function play(deck: Deck, n: number, questions: Question[]) {
   // The screen is built once and updated in place, question after question. Typed rounds keep one
   // text field focused throughout, so a phone's keyboard stays open from the first question to the last.
   // each question says how it asks (a round on "Any" mixes fields); typed or not is the same for all
-  const typed = questions[0]?.ask.kind === "type";
+  const first = questions[0]?.ask;
+  const typed = first?.kind === "type" || (first?.kind === "item" && first.typed);
   const question = h("p", { class: "question" });
   const prompt = h("div", { class: "prompt" });
   const credit = h("p", { class: "credit muted" });
@@ -838,6 +908,8 @@ function play(deck: Deck, n: number, questions: Question[]) {
   let goOn = () => {};
   cont.onclick = () => goOn();
   const feedback = h("div", { class: "feedback" }, said, typed ? answer : h("span", { class: "next-row" }, listen, cont));
+  // a quiz file's explanation, after a wrong answer
+  const explain = h("p", { class: "explain muted", hidden: true });
   const input = h("input", { type: "text", autocomplete: "off", spellcheck: false });
   input.setAttribute("autocapitalize", "off");
 
@@ -859,7 +931,7 @@ function play(deck: Deck, n: number, questions: Question[]) {
       // image credits (e.g. PhyloPic licenses require attribution); only shown under a picture prompt
       credit,
       // the answers and the feedback below (at the bottom of the screen on phones)
-      h("div", { class: "answers" }, typed ? form : choices, feedback),
+      h("div", { class: "answers" }, typed ? form : choices, feedback, explain),
     ),
   );
 
@@ -871,29 +943,49 @@ function play(deck: Deck, n: number, questions: Question[]) {
     answered = false;
 
     const which = q.ask.kind === "which";
-    const answers = q.ask.kind === "which" ? "" : fieldName(deck, q.ask.answer);
+    const item = q.ask.kind === "item";
+    // several right choices to pick: toggled, then checked
+    const multi = item && !typed && !!q.answers;
+    const fields = q.ask.kind === "recall" || q.ask.kind === "type" ? q.ask : undefined;
+    const answers = fields ? fieldName(deck, fields.answer) : "";
     // the languages of the prompt and of the answer (fields named "fr", "ko"…)
-    const askLang = q.ask.kind === "which" ? undefined : fieldLang(deck, q.ask.ask);
-    const answerLang = fieldLang(deck, q.ask.kind === "which" ? q.ask.show : q.ask.answer);
-    question.textContent = answerLang ? (typed ? `Type it in ${answers}` : `In ${answers}?`) : `${typed ? "Type the" : "Which"} ${answers}?`;
-    question.hidden = which;
-    input.setAttribute("aria-label", answerLang ? `Type it in ${answers}` : `Type the ${answers}`);
+    const askLang = fields && fieldLang(deck, fields.ask);
+    const answerLang = q.ask.kind === "which" ? fieldLang(deck, q.ask.show) : fields && fieldLang(deck, fields.answer);
+    if (item) question.textContent = q.shown ? `Find the missing one: ${q.shown.join(" · ")} · …` : multi ? `Choose ${q.answers!.length}` : "";
+    else question.textContent = answerLang ? (typed ? `Type it in ${answers}` : `In ${answers}?`) : `${typed ? "Type the" : "Which"} ${answers}?`;
+    question.hidden = which || !question.textContent;
+    input.setAttribute("aria-label", item ? "Type the answer" : answerLang ? `Type it in ${answers}` : `Type the ${answers}`);
     input.lang = answerLang ?? "";
-    prompt.classList.toggle("which", which);
+    prompt.classList.toggle("which", which || item);
     prompt.lang = askLang ?? "";
-    prompt.replaceChildren(which ? `Which one ${q.prompt}?` : value(q.prompt));
+    prompt.replaceChildren(which ? `Which one ${q.prompt}?` : item ? q.prompt : value(q.prompt));
     if (askLang) prompt.append(" ", speakButton(q.prompt, askLang) || "");
     listen.replaceChildren();
-    const by = !which && isSvg(q.prompt) ? deck.cards[q.card]?.credit : undefined;
+    const by = fields && isSvg(q.prompt) ? deck.cards[q.card]?.credit : undefined;
     credit.textContent = by ? `Image: ${by}` : "";
     credit.hidden = !by;
     said.textContent = "";
     answer.replaceChildren();
-    feedback.classList.remove("waiting");
+    explain.hidden = true;
+    const picked = new Set<string>();
+    // several to pick: Next is there from the start, as Check
+    feedback.classList.toggle("waiting", multi);
+    cont.textContent = multi ? "Check ↵" : "Next ↵";
+    cont.disabled = multi;
+    const toggle = (choice: string) => {
+      if (answered) return;
+      if (!picked.delete(choice)) picked.add(choice);
+      buttons.forEach((b, n) => {
+        b.classList.toggle("picked", picked.has(q.choices[n]!));
+        b.setAttribute("aria-pressed", String(picked.has(q.choices[n]!)));
+      });
+      cont.disabled = !picked.size;
+    };
     const buttons = q.choices.map((choice, n) => {
       const b = h("button", {}, h("kbd", {}, keyLabel(n)), value(choice));
       if (answerLang) b.lang = answerLang;
-      b.onclick = () => pick(choice);
+      if (multi) b.setAttribute("aria-pressed", "false");
+      b.onclick = () => (multi ? toggle(choice) : pick(choice));
       return b;
     });
     choices.className = buttons.length > 4 ? "choices many" : "choices";
@@ -909,25 +1001,34 @@ function play(deck: Deck, n: number, questions: Question[]) {
       i++;
       next();
     };
-    goOn = advance;
+    goOn = multi ? () => picked.size && pick([...picked]) : advance;
     // Enter on the keyboard or the button: check, then (once answered) go on
     form.onsubmit = (e) => {
       e.preventDefault();
       if (answered) advance();
       else if (input.value.trim()) pick(input.value);
     };
-    const pick = (choice: string) => {
+    const pick = (choice: string | string[]) => {
       if (answered) return;
       answered = true;
-      const right = typed ? isCorrect(q, choice) : choice === q.answer;
+      const chosen = Array.isArray(choice) ? choice : [choice];
+      const right = typed ? isCorrect(q, chosen[0]!) : isPicked(q, chosen);
+      // picked: every right choice (several: the ones not picked too); typed: the one to find
+      const rightOnes = !typed && q.answers ? q.answers : [q.answer];
       form.classList.add(right ? "ok" : "ko");
       buttons.forEach((b, n) => {
         b.disabled = true;
-        if (q.choices[n] === q.answer) b.classList.add("ok");
-        else if (q.choices[n] === choice) b.classList.add("ko");
+        b.classList.remove("picked");
+        if (rightOnes.includes(q.choices[n]!)) b.classList.add("ok");
+        else if (chosen.includes(q.choices[n]!)) b.classList.add("ko");
       });
-      said.textContent = right ? "Correct" : isVisual(q.answer) ? "Wrong" : `Wrong, it was ${q.answer}`;
+      said.textContent = right ? "Correct" : rightOnes.some(isVisual) ? "Wrong" : `Wrong, it was ${rightOnes.join(", ")}`;
+      if (!right && q.explain) {
+        explain.textContent = q.explain;
+        explain.hidden = false;
+      }
       if (right) {
+        cont.disabled = true;
         setTimeout(advance, 700);
       } else if (typed) {
         missed.push(q);
@@ -939,6 +1040,9 @@ function play(deck: Deck, n: number, questions: Question[]) {
         missed.push(q);
         if (answerLang) listen.replaceChildren(speakButton(q.answer, answerLang) || "");
         feedback.classList.add("waiting");
+        cont.textContent = "Next ↵";
+        cont.disabled = false;
+        goOn = advance;
         cont.focus();
       }
     };
@@ -946,8 +1050,8 @@ function play(deck: Deck, n: number, questions: Question[]) {
     onKey = (e) => {
       if (typed) return; // the form handles Enter
       const n = q.choices.findIndex((_, k) => keyLabel(k) === e.key);
-      if (!answered && n >= 0) pick(q.choices[n]!);
-      else if (answered && e.key === "Enter" && document.activeElement?.tagName !== "BUTTON") advance();
+      if (!answered && n >= 0) (multi ? toggle : pick)(q.choices[n]!);
+      else if ((answered || multi) && e.key === "Enter" && document.activeElement?.tagName !== "BUTTON") goOn();
     };
   };
   next();
@@ -1173,9 +1277,19 @@ function results(deck: Deck, n: number, total: number, missed: Question[]) {
   const missedCards = [...new Set(missed.map((m) => m.card))];
   show(
     h("h1", {}, `${score} / ${total} ${score === total ? "🎉" : ""}`),
-    h("p", { class: "muted" }, [deck.title, roundLabel(deck, n), asksOf(deck, n)[0]?.kind === "type" && "typed", slicedOptions(deck) > 0 && describeSlice(deck, sliceOf(deck))].filter(Boolean).join(" · ")),
+    h(
+      "p",
+      { class: "muted" },
+      (deck.kind === "quiz"
+        ? [deck.title, itemType(deck) === "input" && "typed"]
+        : [deck.title, roundLabel(deck, n), asksOf(deck, n)[0]?.kind === "type" && "typed", slicedOptions(deck) > 0 && describeSlice(deck, sliceOf(deck))]
+      )
+        .filter(Boolean)
+        .join(" · "),
+    ),
     missedCards.length > 0 && h("h2", { class: "missed-title" }, "Missed"),
-    missedCards.length > 0 && h("div", { class: "missed-cards" }, ...missedCards.map((i) => cardView(deck, deck.cards[i]!).el)),
+    missedCards.length > 0 &&
+      h("div", { class: "missed-cards" }, ...missedCards.map((i) => (deck.kind === "quiz" ? itemView(deck.items[i]!) : cardView(deck, deck.cards[i]!).el))),
     h("div", { class: "results-actions" }, missed.length > 0 && retry, again, done),
   );
   (missed.length ? retry : again).focus();

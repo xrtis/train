@@ -1,4 +1,4 @@
-import { parseTags, tagLabel, type Ask, type Card, type Deck } from "./deck.ts";
+import { parseTags, tagLabel, type AnswerType, type Ask, type Card, type Deck } from "./deck.ts";
 
 export interface Question {
   /** What is shown: a field value (recall) or a tag wording like "has a star" (which). */
@@ -6,10 +6,16 @@ export interface Question {
   /** Multiple-choice options; empty for typed questions. */
   choices: string[];
   answer: string;
-  /** Card the question is about (index in deck.cards), used to retry missed cards. */
+  /** Card the question is about (index in deck.cards; in a quiz file, in deck.items), used to retry missed cards. */
   card: number;
   /** How it is asked (a round may mix them: "Any" from or to). */
   ask: Ask;
+  /** A quiz file's question with several right choices: all of them (picked: every one; typed: `answer` is the missing one). */
+  answers?: string[];
+  /** Typed, several right choices: the right ones shown, `answer` being the one to find. */
+  shown?: string[];
+  /** A quiz file's explanation, shown after a wrong answer. */
+  explain?: string;
 }
 
 /** Lowercase, no accents, "&" read as "and", letters and digits only: "X-ray" → "xray". */
@@ -18,6 +24,12 @@ const normalize = (s: string) =>
 
 /** Is a typed answer right? Tolerates case, spaces, punctuation, accents and "&" for "and". */
 export const isCorrect = (q: Question, typed: string) => normalize(typed) === normalize(q.answer);
+
+/** Are the picked choices right? One right choice: that one; several: exactly them. */
+export const isPicked = (q: Question, picked: string[]) => {
+  const right = q.answers ?? [q.answer];
+  return picked.length === right.length && right.every((a) => picked.includes(a));
+};
 
 export interface RoundOptions {
   cards?: number[]; // subset of card indexes to ask about (default: all)
@@ -49,7 +61,7 @@ export function buildRound(deck: Deck, asks: Ask | Ask[], opts: RoundOptions = {
     if (size && questions.length >= size) break;
     // a way that works for this card (a "which" needs a tag it has)
     for (const ask of shuffle(ways, rand)) {
-      const q = ask.kind === "recall" ? recallQuestion(deck, ask, i, nChoices, rand, pool) : ask.kind === "type" ? typeQuestion(deck, ask, i) : whichQuestion(deck, ask, i, nChoices, rand, pool);
+      const q = ask.kind === "recall" ? recallQuestion(deck, ask, i, nChoices, rand, pool) : ask.kind === "type" ? typeQuestion(deck, ask, i) : ask.kind === "which" ? whichQuestion(deck, ask, i, nChoices, rand, pool) : null;
       if (q) {
         questions.push(q);
         break;
@@ -57,6 +69,32 @@ export function buildRound(deck: Deck, asks: Ask | Ask[], opts: RoundOptions = {
     }
   }
   return questions;
+}
+
+/**
+ * A round of a quiz file: its questions shuffled (or the given ones: the missed), up to `size`.
+ * Picked: the choices, shuffled unless numbered. Typed: the right one; with several right ones,
+ * one of them at random to find, the others shown.
+ */
+export function buildItemRound(deck: Deck, type: AnswerType, opts: { items?: number[]; size?: number; rand?: () => number } = {}): Question[] {
+  const { size, rand = Math.random } = opts;
+  const typed = type === "input";
+  const indexes = shuffle(opts.items ?? deck.items.map((_, i) => i), rand).slice(0, size || undefined);
+  return indexes.map((i): Question => {
+    const item = deck.items[i]!;
+    const right = item.choices.filter((c) => c.right).map((c) => c.text);
+    const q: Question = { prompt: item.question, choices: [], answer: right[0]!, card: i, ask: { kind: "item", typed }, explain: item.explain };
+    if (!typed) {
+      const texts = item.choices.map((c) => c.text);
+      q.choices = item.ordered ? texts : shuffle(texts, rand);
+      if (right.length > 1) q.answers = right;
+    } else if (right.length > 1) {
+      q.answer = pickOne(right, rand);
+      q.answers = right;
+      q.shown = right.filter((a) => a !== q.answer);
+    }
+    return q;
+  });
 }
 
 /** Cards to draw wrong choices from: the preferred ones (shuffled later), then the rest. */

@@ -31,9 +31,22 @@
 //   has: horns, frill, feathers?  comma-separated tags; "?" = unsure, never used as a wrong choice
 //
 // "#" starts a comment in the header (YAML).
+//
+// A quiz file ("type: quiz") holds written questions instead of cards:
+//
+//   ---
+//   title: World trivia
+//   type: quiz
+//   mode: [select, input]         pick or type (the learner picks; the first is the default)
+//   ---
+//
+//   ## What is the capital of Australia?
+//   - [ ] Sydney                  "- ": choices shuffled; "1. ": kept in this order
+//   - [x] Canberra                [x] = right; several = "Choose N" (typed: find the missing one)
+//   > Built as a compromise.      optional, shown after a wrong answer
 
 import { parse as parseYaml } from "yaml";
-import { FIELD_TYPES, invalidValue, type Field, type FieldType } from "./fields.ts";
+import { FIELD_TYPES, invalidValue, isImageUrl, isSvg, type Field, type FieldType } from "./fields.ts";
 import { languageName, languageOf } from "./lang.ts";
 import { parsePeriod } from "./timeline.ts";
 
@@ -57,7 +70,9 @@ export interface Quiz {
 export type Ask =
   | { kind: "recall"; ask: string; answer: string }
   | { kind: "type"; ask: string; answer: string }
-  | { kind: "which"; show: string; tags: string };
+  | { kind: "which"; show: string; tags: string }
+  /** A quiz file's written question, picked among its choices or typed. */
+  | { kind: "item"; typed: boolean };
 
 /** The ask for a pick: from a tags field = "Which one has <tag>?"; else show `from`, answer `to`. */
 export function askOf(deck: Deck, from: string, to: string, type: AnswerType): Ask {
@@ -72,9 +87,25 @@ export const typeable = (deck: Deck, from: string, to: string) =>
 /** The from → to pairs of a quiz (never a field to itself). */
 export const quizPairs = (quiz: Quiz): [string, string][] => quiz.from.flatMap((f) => quiz.to.filter((t) => t !== f).map((t): [string, string] => [f, t]));
 
+/** A written question of a quiz file: its choices, the right ones marked. */
+export interface QuizItem {
+  question: string;
+  choices: { text: string; right: boolean }[];
+  /** "1. [ ]" lines: the choices keep their written order (else shuffled). */
+  ordered: boolean;
+  /** "> …": shown after a wrong answer. */
+  explain?: string;
+}
+
 export interface Deck {
   id: string;
   title: string;
+  /** "cards": a deck of cards, quizzed from its header's questions; "quiz": written questions (items). */
+  kind: "cards" | "quiz";
+  /** A quiz file's questions (empty for cards). */
+  items: QuizItem[];
+  /** A quiz file's ways to answer, the first the default (empty for cards). */
+  modes: AnswerType[];
   /** The card heading's name ("nom", "country"…); field "id" in the app. */
   heading: string;
   /** Home icon from the header: emoji, inline SVG or picture link. */
@@ -125,7 +156,8 @@ function parseLine(line: string, where: string): [string, string] {
   return [line.slice(0, i).trim(), line.slice(i + 1).trim()];
 }
 
-const HEADER_KEYS = ["title", "heading", "icon", "questions", "tags", "tree", "timeline", "fields"];
+const HEADER_KEYS = ["title", "heading", "icon", "questions", "tags", "tree", "timeline", "fields", "type", "mode"];
+const QUIZ_KEYS = ["title", "icon", "type", "mode"];
 const FRONT = /^---[ \t]*\r?\n([\s\S]*?)\r?\n?^---[ \t]*(?:\r?\n|$)/m;
 
 /**
@@ -182,7 +214,16 @@ function readHeader(id: string, yaml: string) {
     return Object.fromEntries(Object.entries(o).filter(([, x]) => x != null).map(([k, x]) => [k, text(`${key} ${k}`, x)]));
   };
   return {
+    keys: Object.keys(h),
     text: (key: string) => (h[key] == null ? undefined : text(key, h[key])),
+    /** Text or a list of texts. */
+    list: (key: string): string[] | undefined => {
+      const v = h[key];
+      if (v == null) return undefined;
+      const list = Array.isArray(v) ? v : [v];
+      if (!list.length) throw new DeckError(`${id}: ${key} is an empty list`);
+      return list.map((x) => text(key, x));
+    },
     object: (key: string, required: string[], optional: string[] = []) => (h[key] == null ? undefined : object(key, h[key], required, optional)),
     /** A list of objects. */
     objects: (key: string, required: string[], optional: string[] = []) => {
@@ -227,6 +268,10 @@ export function parseDeck(id: string, text: string): Deck {
   const front = text.match(FRONT);
   if (!front || front.index !== 0) throw new DeckError(`${id}: must start with a YAML header between "---" lines`);
   const header = readHeader(id, front[1]!);
+  const kind = header.text("type");
+  if (kind !== undefined && kind !== "quiz") throw new DeckError(`${id}: type must be quiz (or left out for a deck of cards), not "${kind}"`);
+  if (kind === "quiz") return parseQuiz(id, header, text, front[0]);
+  if (header.keys.includes("mode")) throw new DeckError(`${id}: mode is for quiz files ("type: quiz"); a deck's questions take a type`);
 
   const title = header.text("title") ?? id;
   const heading = header.text("heading") ?? "name";
@@ -319,7 +364,66 @@ export function parseDeck(id: string, text: string): Deck {
     const units = new Set(cards.filter((c) => c[f] !== undefined).map((c) => parsePeriod(c[f])!.unit ?? "years"));
     if (units.size > 1) throw new DeckError(`${id}: ${f} mixes years and "Ma" dates`);
   }
-  return { id, title, heading, icon, quizzes, tagLabels, tree, timeline, fields, cards };
+  return { id, title, kind: "cards", items: [], modes: [], heading, icon, quizzes, tagLabels, tree, timeline, fields, cards };
+}
+
+// "- [x] text", "* [ ] text", "1. [x] text", "2) [ ] text"
+const CHOICE = /^(?:([-*+])|\d+[.)])\s+\[([ xX])\]\s*(.*)$/;
+
+/** A quiz file ("type: quiz"): one written question per "## ", its choices, maybe an explanation. */
+function parseQuiz(id: string, header: ReturnType<typeof readHeader>, text: string, front: string): Deck {
+  for (const key of header.keys) if (!QUIZ_KEYS.includes(key)) throw new DeckError(`${id}: "${key}" is for decks of cards, not quiz files`);
+  const modes = [...new Set(header.list("mode") ?? ["select"])];
+  for (const m of modes) if (m !== "select" && m !== "input") throw new DeckError(`${id}: mode must be select or input, not "${m}"`);
+
+  const items: (QuizItem & { line: number })[] = [];
+  const firstLine = front.split("\n").length - (front.endsWith("\n") ? 1 : 0);
+  text.slice(front.length).split(/\r?\n/).forEach((raw, i) => {
+    const line = raw.trim();
+    const where = `${id} line ${firstLine + i + 1}`;
+    if (!line) return;
+    if (line.startsWith("## ")) {
+      items.push({ question: line.slice(3).trim(), choices: [], ordered: false, line: firstLine + i + 1 });
+      return;
+    }
+    const item = items.at(-1);
+    if (!item) throw new DeckError(`${where}: expected a "## " question, got "${line.slice(0, 60)}"`);
+    if (line.startsWith(">")) {
+      item.explain = [item.explain, line.slice(1).trim()].filter(Boolean).join(" ");
+      return;
+    }
+    const m = line.match(CHOICE);
+    if (!m) throw new DeckError(`${where}: expected a choice ("- [ ] …", "- [x] …") or "> …", got "${line.slice(0, 60)}"`);
+    const ordered = !m[1];
+    if (item.choices.length && ordered !== item.ordered) throw new DeckError(`${where}: mixes "- " and "1. " choices (numbered keeps their order)`);
+    item.ordered = ordered;
+    const choice = m[3]!.trim();
+    if (!choice) throw new DeckError(`${where}: empty choice`);
+    if (item.choices.some((c) => c.text === choice)) throw new DeckError(`${where}: "${choice}" is twice in the choices`);
+    item.choices.push({ text: choice, right: m[2] !== " " });
+  });
+  if (!items.length) throw new DeckError(`${id}: a quiz needs at least one "## " question`);
+  for (const { question, choices, line } of items) {
+    const where = `${id} line ${line} "${question.slice(0, 40)}"`;
+    if (!question) throw new DeckError(`${where}: the question is empty`);
+    if (!choices.some((c) => c.right)) throw new DeckError(`${where}: no right choice ("- [x] …")`);
+    if (!choices.some((c) => !c.right)) throw new DeckError(`${where}: needs a wrong choice too ("- [ ] …")`);
+    if (modes.includes("input"))
+      for (const c of choices) if (c.right && (isSvg(c.text) || isImageUrl(c.text))) throw new DeckError(`${where}: a picture answer can't be typed (mode: input)`);
+  }
+  return {
+    id,
+    title: header.text("title") ?? id,
+    kind: "quiz",
+    items: items.map(({ line: _, ...item }) => item),
+    modes: modes as AnswerType[],
+    heading: "name",
+    icon: header.text("icon"),
+    quizzes: [],
+    tagLabels: {},
+    fields: {},
+    cards: [],
+  };
 }
 
 /** A deck file: its path under the decks folder ("history/carolingiens.md") and its text. */
