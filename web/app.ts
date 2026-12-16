@@ -90,6 +90,8 @@ const newRound = (deck: Deck, n: number, cards?: number[]) => {
   const slice = sliceCards(deck, sliceOf(deck));
   return buildRound(deck, asksOf(deck, n), { cards: cards ?? slice, pool: slice, size: cards ? undefined : prefs.roundSize || undefined, nChoices: prefs.nChoices });
 };
+/** A text choice longer than this (characters) puts the choices one per row. */
+const LONG_CHOICE = 28;
 // keys 1–9 pick choices 1–9, 0 picks the 10th
 const keyLabel = (n: number) => String((n + 1) % 10);
 let decks: Deck[] = [];
@@ -909,7 +911,7 @@ function play(deck: Deck, n: number, questions: Question[]) {
   cont.onclick = () => goOn();
   const feedback = h("div", { class: "feedback" }, said, typed ? answer : h("span", { class: "next-row" }, listen, cont));
   // a quiz file's explanation, after a wrong answer
-  const explain = h("p", { class: "explain muted", hidden: true });
+  const explain = h("p", { class: "explain", hidden: true });
   const input = h("input", { type: "text", autocomplete: "off", spellcheck: false });
   input.setAttribute("autocapitalize", "off");
 
@@ -931,7 +933,7 @@ function play(deck: Deck, n: number, questions: Question[]) {
       // image credits (e.g. PhyloPic licenses require attribution); only shown under a picture prompt
       credit,
       // the answers and the feedback below (at the bottom of the screen on phones)
-      h("div", { class: "answers" }, typed ? form : choices, feedback, explain),
+      h("div", { class: "answers" }, typed ? form : choices, explain, feedback),
     ),
   );
 
@@ -956,7 +958,9 @@ function play(deck: Deck, n: number, questions: Question[]) {
     question.hidden = which || !question.textContent;
     input.setAttribute("aria-label", item ? "Type the answer" : answerLang ? `Type it in ${answers}` : `Type the ${answers}`);
     input.lang = answerLang ?? "";
-    prompt.classList.toggle("which", which || item);
+    prompt.classList.toggle("which", which);
+    // a quiz file's question: written text, read like a heading (no card, not centred)
+    prompt.classList.toggle("written", item);
     prompt.lang = askLang ?? "";
     prompt.replaceChildren(which ? `Which one ${q.prompt}?` : item ? q.prompt : value(q.prompt));
     if (askLang) prompt.append(" ", speakButton(q.prompt, askLang) || "");
@@ -988,7 +992,9 @@ function play(deck: Deck, n: number, questions: Question[]) {
       b.onclick = () => (multi ? toggle(choice) : pick(choice));
       return b;
     });
-    choices.className = buttons.length > 4 ? "choices many" : "choices";
+    // a long text choice: one per row, so it reads on one or two lines
+    const long = q.choices.some((c) => !isVisual(c) && c.length > LONG_CHOICE);
+    choices.className = ["choices", buttons.length > 4 && "many", long && "long"].filter(Boolean).join(" ");
     choices.replaceChildren(...buttons);
     input.value = "";
     form.className = "typed";
