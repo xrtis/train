@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { askOf, parseDeck } from "./deck.ts";
 import { buildRound } from "./quiz.ts";
-import { ALL, describeSlice, firstSizes, groupedCount, groupFields, groupsOf, parseSlice, sliceCards, sliceOptions, sortFields } from "./slice.ts";
+import { ALL, describeSlice, groupedCount, groupFields, groupsOf, parseSlice, sliceCards, sliceOptions, sortFields, stretch } from "./slice.ts";
 
 const FILMS = parseDeck(
   "films",
@@ -70,12 +70,24 @@ describe("slices", () => {
     expect(sliceCards(DINOS, { groups: { period: ["Jurassic"], has: ["spikes"] } })).toEqual([2]);
   });
 
-  test("first N sizes: steps of 5, or 10 over 100 cards, ending with the whole deck", () => {
-    expect(firstSizes(12)).toEqual([5, 10, 12]);
-    expect(firstSizes(10)).toEqual([5, 10]);
-    expect(firstSizes(3)).toEqual([3]);
-    expect(firstSizes(197).slice(0, 3)).toEqual([10, 20, 30]);
-    expect(firstSizes(197).at(-1)).toBe(197);
+  test("the stretch: n cards from a start; none: all the rest; a start past the end falls back to the last step", () => {
+    expect(stretch(65, { groups: {} })).toEqual({ start: 0, end: 65 });
+    expect(stretch(65, { groups: {}, n: 10 })).toEqual({ start: 0, end: 10 });
+    expect(stretch(65, { groups: {}, n: 10, start: 10 })).toEqual({ start: 10, end: 20 });
+    expect(stretch(65, { groups: {}, start: 60 })).toEqual({ start: 60, end: 65 });
+    expect(stretch(65, { groups: {}, n: 10, start: 60 })).toEqual({ start: 60, end: 65 });
+    expect(stretch(12, { groups: {}, n: 5, start: 40 })).toEqual({ start: 10, end: 12 });
+    expect(stretch(10, { groups: {}, start: 40 })).toEqual({ start: 5, end: 10 });
+  });
+
+  test("cards from a start: sliced, counted as one option, described", () => {
+    expect(sliceCards(FILMS, { groups: {}, n: 2, start: 5 })).toEqual([5]);
+    expect(sliceCards(FILMS, { groups: {}, start: 5 })).toEqual([5]);
+    expect(sliceOptions(FILMS, { groups: {}, n: 2, start: 5 })).toBe(1);
+    expect(describeSlice(FILMS, { groups: {}, start: 5 })).toBe("Card 6");
+    expect(describeSlice(FILMS, { groups: {}, sort: "id", n: 5, start: 5 })).toBe("Card 6 by name");
+    expect(parseSlice({ groups: {}, n: 5, start: 5 })).toEqual({ groups: {}, n: 5, start: 5 });
+    expect(parseSlice({ groups: {}, start: 0 })).toEqual({ groups: {} });
   });
 
   test("groups: category fields, values in deck order with counts", () => {

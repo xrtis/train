@@ -118,9 +118,15 @@ button.link:hover { text-decoration: underline; }
 .sheet .sheet-foot { border-top: 2px solid var(--border); padding-top: 1rem; margin: 0; }
 .sheet .start { inline-size: 100%; padding-block: 0.9rem; }
 /* start sheet: the first N cards (a slider), groups */
-.first-n { display: grid; gap: 0.5rem; font-weight: 700; }
-.first-n[hidden], .groups[hidden] { display: none; }
-.first-n input { inline-size: 100%; block-size: 2.75rem; margin: 0; accent-color: var(--accent); }
+/* the stretch of cards ("11–20 of 65" is under the sheet's title): a row each for how many and from which: name on
+   the left, −/+ on the right (the +s one above the other, never side by side; values in a fixed
+   width: nothing moves as they change) */
+.first-n { display: grid; gap: 0.5rem; }
+.groups[hidden] { display: none; }
+.stepper { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; font-weight: 700; }
+.step-row { display: grid; grid-template-columns: 3rem 3.5rem 3rem; align-items: center; }
+.step-row output { text-align: center; font-size: 1.2rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+button.step { block-size: 3rem; padding: 0; font-size: 1.4rem; line-height: 1; }
 .groups { display: grid; gap: 1.25rem; }
 /* deck page: the slice, when it isn't every card */
 .modes-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin: 1.5rem 0 0.75rem; }
@@ -395,13 +401,29 @@ button.icon-button { position: relative; flex: none; display: grid; place-items:
   border-radius: 999px; background: var(--accent); color: var(--bg); font-size: 0.75rem; font-weight: 800; line-height: 1.3rem; text-align: center;
 }
 /* options one per row, full width */
-.sheet .tags { display: grid; grid-template-columns: 1fr; margin: 0; }
+/* groups: a row each, looking like the Order select (a pressable box with a lip); the checkbox is
+   there (keyboard, screen readers, focus ring on the row) but unseen: a ticked row is down and filled */
+.sheet .tags { display: grid; grid-template-columns: 1fr; gap: 0.5rem; margin: 0; }
+.sheet .tags legend { font-size: 1rem; font-weight: 700; } /* as Order, Cards, Start */
 /* finger-sized rows: the whole row toggles */
-.sheet .chip { justify-content: start; gap: 0.75rem; min-block-size: 3.25rem; padding: 0.5rem 1rem; border-radius: var(--radius); font-size: 1.05rem; }
-.sheet .chip input { inline-size: 1.35rem; block-size: 1.35rem; }
-.sheet .tags:not(.unfolded) .extra:not(:has(:checked)) { display: none; }
-.sheet .more { justify-self: start; min-block-size: 2.75rem; padding-inline: 0.25rem; }
+.sheet .chip {
+  position: relative; gap: 0.75rem; min-block-size: 2.75rem; padding: 0.2rem 0.85rem; margin-bottom: var(--lip);
+  border-radius: var(--radius); box-shadow: 0 var(--lip) 0 var(--border); font-size: 1.05rem;
+}
+.sheet .chip:hover { background: var(--hover); }
+.sheet .chip:active { translate: 0 var(--lip); box-shadow: none; }
+/* ticking and unticking glide (going down, coming back up, filling); the colours only when the
+   device asks for less motion */
+.sheet .chip { transition: background-color 60ms ease-out, border-color 60ms ease-out, color 60ms ease-out; }
+@media (prefers-reduced-motion: no-preference) {
+  .sheet .chip { transition-property: translate, box-shadow, background-color, border-color, color; }
+}
+/* ticked: stays pressed down (as a toggle button), filled */
+.sheet .chip:has(:checked) { background: var(--accent-bg); translate: 0 var(--lip); box-shadow: none; }
 .sheet .chip .muted { margin-left: auto; }
+.sheet .chip input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.sheet .tags:not(.unfolded) .extra:not(:has(:checked)) { display: none; }
+.sheet .more { min-block-size: 2.75rem; padding-inline: 0.5rem; }
 /* the Cards sheet's Order: a native select (the phone's own picker), with our own arrow, 3D like the buttons */
 /* a labelled dropdown (sheets: Order; From and To, side by side) */
 .select-row { display: grid; gap: 0.4rem; font-weight: 700; min-inline-size: 0; }

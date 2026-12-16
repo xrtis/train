@@ -1,6 +1,6 @@
 import { askOf, fieldLang, fieldName, fieldType, isHidden, isImageUrl, isSvg, parseDecks, parseTags, quizPairs, typeable, type AnswerType, type Ask, type Deck, type DeckSet, type Quiz } from "../src/deck.ts";
 import { buildRound, isCorrect, type Question } from "../src/quiz.ts";
-import { describeSlice, firstSizes, groupedCount, groupFields, groupsOf, orderedCards, parseSlice, sliceCards, sliceOptions, sortFields, type Slice } from "../src/slice.ts";
+import { describeSlice, groupedCount, groupFields, groupsOf, orderedCards, parseSlice, sliceCards, sliceOptions, sortFields, STEP, stretch, type Slice } from "../src/slice.ts";
 import { buildTree, type TreeNode } from "../src/tree.ts";
 import { formatSpan, formatYear, layoutTimeline, ticks } from "../src/timeline.ts";
 import { carousel } from "./carousel.ts";
@@ -36,7 +36,7 @@ try {
 } catch {}
 const sliceOf = (deck: Deck): Slice => parseSlice(slices[deck.id]);
 const saveSlice = (deck: Deck, slice: Slice) => {
-  if (slice.n === undefined && !Object.keys(slice.groups).length) delete slices[deck.id];
+  if (slice.n === undefined && !slice.start && !slice.sort && !Object.keys(slice.groups).length) delete slices[deck.id];
   else slices[deck.id] = slice;
   localStorage.setItem(SLICES_KEY, JSON.stringify(slices));
 };
@@ -560,11 +560,11 @@ function setOptionsButton(button: HTMLElement, on: number, name: string) {
   button.setAttribute("aria-label", on ? `${name}, ${on} on` : name);
 }
 
-/** Options on in a deck's slice: 1 for "first N" when it cuts, plus each checked group; 0 is every card. */
+/** Options on in a deck's slice: 1 for the count/start when they cut, plus each checked group; 0 is every card. */
 const slicedOptions = (deck: Deck) => sliceOptions(deck, sliceOf(deck));
 
-/** Can a deck be sliced: more than one "first N" size, groups, or fields to order by? */
-const sliceable = (deck: Deck) => firstSizes(deck.cards.length).length > 1 || groupFields(deck).length > 0 || sortFields(deck).length > 0;
+/** Can a deck be sliced: more cards than one −/+ step, groups, or fields to order by? */
+const sliceable = (deck: Deck) => deck.cards.length > STEP || groupFields(deck).length > 0 || sortFields(deck).length > 0;
 
 interface CardsSheetOptions {
   /** how many cards the Done button announces (browse: those matching the search too) */
@@ -575,7 +575,7 @@ interface CardsSheetOptions {
 
 /**
  * Bottom sheet for the deck's slice, the cards you're learning (browse shows them, rounds ask them):
- * groups (category values, tags), an order, then the first N of them (a slider). The same in browse and on the deck page.
+ * groups (category values, tags), an order, then how many of them from which one (−/+ by 5). The same in browse and on the deck page.
  */
 function cardsSheet(deck: Deck, opts: CardsSheetOptions) {
   const title = h("h1", { id: "cards-title" }, "Cards");
@@ -585,17 +585,52 @@ function cardsSheet(deck: Deck, opts: CardsSheetOptions) {
   const sort = h("select", {}, h("option", { value: "" }, "Deck order"), ...sortFields(deck).map((f) => h("option", { value: f }, fieldName(deck, f))));
   sort.value = saved.sort && sortFields(deck).includes(saved.sort) ? saved.sort : "";
   const orderRow = sortFields(deck).length > 0 && h("label", { class: "select-row" }, h("span", { class: "muted" }, "Order"), h("span", { class: "select" }, sort));
-  // first n (none: all) of the cards the checked groups leave; n is kept when groups change
+  // of the cards the checked groups leave: how many (none: all the rest) from which one, by STEP;
+  // both are kept when groups change
   let n = saved.n;
+  let start = saved.start ?? 0;
   const fields = groupFields(deck);
 
-  const firstLabel = h("span", {});
-  const range = h("input", { type: "range", min: "0", step: "1" });
-  const firstPanel = h("label", { class: "first-n" }, firstLabel, range);
-  let sizes: number[] = [];
-  range.oninput = () => {
-    const i = Number(range.value);
-    n = i >= sizes.length - 1 ? undefined : sizes[i];
+  // under the title: which of them ("11–20 of 65"), always there (nothing shifts)
+  const stretchLine = h("p", { class: "muted sheet-sub stretch-line" });
+  stretchLine.setAttribute("aria-live", "polite");
+  const stepper = (caption: string, less: string, more: string) => {
+    const value = h("output", {});
+    const minus = h("button", { type: "button", class: "step" }, "−");
+    const plus = h("button", { type: "button", class: "step" }, "+");
+    minus.setAttribute("aria-label", less);
+    plus.setAttribute("aria-label", more);
+    const el = h("div", { class: "stepper", role: "group" }, h("span", { class: "muted" }, caption), h("div", { class: "step-row" }, minus, value, plus));
+    el.setAttribute("aria-label", caption);
+    return { value, minus, plus, el };
+  };
+  const count = stepper("Cards", "Fewer cards", "More cards");
+  const from = stepper("Start", "Start earlier", "Start later");
+  const firstPanel = h("div", { class: "first-n steppers" }, count.el, from.el);
+  // the multiple of STEP below / above x
+  const below = (x: number) => Math.ceil(x / STEP) * STEP - STEP;
+  const above = (x: number) => Math.floor(x / STEP) * STEP + STEP;
+  const shown = () => {
+    const m = groupedCount(deck, draft());
+    const { start: s, end } = stretch(m, draft());
+    return { m, s, c: end - s, all: end >= m };
+  };
+  count.minus.onclick = () => {
+    n = below(shown().c);
+    update();
+  };
+  count.plus.onclick = () => {
+    const { m, s, c } = shown();
+    n = above(c);
+    if (s + n >= m) n = undefined;
+    update();
+  };
+  from.minus.onclick = () => {
+    start = below(shown().s);
+    update();
+  };
+  from.plus.onclick = () => {
+    start = above(shown().s);
     update();
   };
 
@@ -605,7 +640,8 @@ function cardsSheet(deck: Deck, opts: CardsSheetOptions) {
     return h(
       "fieldset",
       { class: "tags" },
-      h("legend", { class: "muted" }, fieldName(deck, f)),
+      // named like Order, Cards and Start: capitalised ("ère" → "Ère")
+      h("legend", { class: "muted" }, capitalize(fieldName(deck, f))),
       ...groupsOf(deck, f).map(([v, count]) => {
         const box = h("input", { type: "checkbox", value: v, checked: checked.has(v) });
         boxes.push([f, box]);
@@ -622,23 +658,26 @@ function cardsSheet(deck: Deck, opts: CardsSheetOptions) {
     const slice: Slice = { groups };
     if (sort.value) slice.sort = sort.value;
     if (n !== undefined) slice.n = n;
+    if (start > 0) slice.start = start;
     return slice;
   };
-  // the slider goes up to what the groups leave; its far right is all of them
-  const showFirst = () => {
-    const m = groupedCount(deck, draft());
-    sizes = firstSizes(m);
-    range.max = String(sizes.length - 1);
-    const i = n === undefined ? sizes.length - 1 : sizes.findIndex((s) => s >= n!);
-    range.value = String(i < 0 ? sizes.length - 1 : i);
-    firstLabel.textContent = n === undefined || n >= m ? `All ${m}` : `First ${n} of ${m}`;
-    firstPanel.hidden = sizes.length < 2;
+  // the count and start go up to what the groups leave
+  const showStretch = () => {
+    const { m, s, c, all } = shown();
+    stretchLine.textContent = s === 0 && all ? `All ${m}` : c === 1 ? `${s + 1} of ${m}` : `${s + 1}–${s + c} of ${m}`;
+    count.value.textContent = all ? "All" : String(c);
+    count.minus.disabled = c <= STEP;
+    count.plus.disabled = all;
+    from.value.textContent = String(s + 1);
+    from.minus.disabled = s === 0;
+    from.plus.disabled = above(s) >= m; // always shown (nothing appears or goes): off when there's nothing to step
   };
 
   const main = h("button", { class: "primary start", value: "done" });
   const reset = h("button", { type: "button" }, "Reset");
   reset.onclick = () => {
     n = undefined;
+    start = 0;
     sort.value = "";
     for (const [, b] of boxes) b.checked = false;
     update();
@@ -646,7 +685,7 @@ function cardsSheet(deck: Deck, opts: CardsSheetOptions) {
   const update = () => {
     saveSlice(deck, draft());
     opts.onChange();
-    showFirst();
+    showStretch();
     const count = opts.count();
     main.textContent = `Done · ${count} ${count === 1 ? "card" : "cards"}`;
     reset.disabled = !slicedOptions(deck);
@@ -657,9 +696,9 @@ function cardsSheet(deck: Deck, opts: CardsSheetOptions) {
     h("div", { class: "sheet-body" }, orderRow, firstPanel, groupsPanel),
     h("div", { class: "sheet-foot two" }, reset, main),
   );
-  form.addEventListener("change", (e) => e.target !== range && update()); // ticks, order
+  form.addEventListener("change", update); // ticks, order
   update();
-  const dialog = h("dialog", { class: "sheet" }, title, form);
+  const dialog = h("dialog", { class: "sheet" }, title, stretchLine, form);
   dialog.setAttribute("aria-labelledby", title.id);
   dialog.setAttribute("closedby", "any"); // a tap outside, Esc or the back gesture close it (keeping the choice)
   dialog.addEventListener("close", () => dialog.remove());
@@ -914,6 +953,8 @@ function play(deck: Deck, n: number, questions: Question[]) {
   next();
   if (typed) input.focus();
 }
+
+const capitalize = (s: string) => s.charAt(0).toLocaleUpperCase() + s.slice(1);
 
 /** A button reading `text` aloud in `lang`, when the device has a voice for it. */
 function speakButton(text: string, lang: string) {

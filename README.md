@@ -5,7 +5,7 @@ Every deck is a Markdown file in a GitHub repository (yours, private or not), po
 (`history/dynasties/…`): home shows one folder at a time with a breadcrumb, and the filter searches
 every folder. Progress is not tracked; each round is random.
 Home lists the decks by folder; each deck page has "Explore" (browse the whole deck as a grid; a card
-opens a full-screen swipeable carousel; family tree; timeline) and "Quiz", one card per quiz, opening a sheet with the round settings (remembered on the device). A sliders button (on the deck page and in Browse) picks the cards you're learning: groups from the deck's `category` and `tags` fields, in an order (deck order or by a field), then the first N of them (all by default). Browse shows them and rounds ask them; it's kept per deck, and wrong choices come from those cards first.
+opens a full-screen swipeable carousel; family tree; timeline) and "Quiz", one card per quiz, opening a sheet with the round settings (remembered on the device). A sliders button (on the deck page and in Browse) picks the cards you're learning: groups from the deck's `category` and `tags` fields, in an order (deck order or by a field), then how many of them from which one, with −/+ buttons by 5 ("Cards 11–20"; all by default). Browse shows them and rounds ask them; it's kept per deck, and wrong choices come from those cards first.
 
 ```sh
 bun install
