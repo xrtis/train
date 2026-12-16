@@ -21,7 +21,7 @@
 //   (a field named by a language code, "fr", "ko", "pt-BR", holds text in that language: shown as
 //   "Français", "한국어", read aloud on request; "heading: en" too)
 //   fields:                       field types: text (default), number, period, category, tags, svg,
-//     règne: period               image; "hidden" = not shown when browsing, never quizzed
+//     règne: period               image, link (a button opening it); "hidden" = not shown when browsing, never quizzed
 //     has: tags
 //     credit: hidden
 //   ---
@@ -323,7 +323,10 @@ export function parseDeck(id: string, text: string): Deck {
     fields[timeline.period] ??= { type: "period", hidden: false };
   }
   for (const q of quizzes)
-    for (const f of [...q.from, ...q.to]) if (fields[f]?.hidden) throw new DeckError(`${id}: hidden field "${f}" can't be quizzed`);
+    for (const f of [...q.from, ...q.to]) {
+      if (fields[f]?.hidden) throw new DeckError(`${id}: hidden field "${f}" can't be quizzed`);
+      if (fields[f]?.type === "link") throw new DeckError(`${id}: link field "${f}" can't be quizzed`);
+    }
 
   // cards: "## heading" (the id), then "key: value" lines
   const cards: Card[] = [];

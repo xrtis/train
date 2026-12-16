@@ -114,7 +114,7 @@ export function carousel(label: string, itemName = "Card", before: Node[] = [], 
   // tap (or click) the left half: previous, the right half: next. A swipe scrolls instead of
   // clicking, and a click that ends a text selection is left alone.
   track.addEventListener("click", (e) => {
-    if (e.button !== 0 || getSelection()?.toString()) return;
+    if (e.button !== 0 || getSelection()?.toString() || (e.target as Element).closest("a")) return; // a link opens its page
     const r = track.getBoundingClientRect();
     go(e.clientX < r.left + r.width / 2 ? -1 : 1);
   });

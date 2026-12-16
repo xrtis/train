@@ -458,3 +458,19 @@ describe("parseDecks (browser and server)", () => {
     expect(errors[0]).toStartWith("x/bad");
   });
 });
+
+describe("link fields", () => {
+  const deck = (wiki: string) =>
+    parseDeck("d", `---\ntitle: D\nquestions: [{ from: [name], to: [year] }]\nfields:\n  wiki: link\n---\n## House\nyear: 2004\nwiki: ${wiki}`);
+
+  test("an https:// link; never sorted nor quizzed", async () => {
+    const d = deck("https://example.com/wiki/House_(TV_series)");
+    expect(d.fields.wiki).toEqual({ type: "link", hidden: false });
+    const { sortFields } = await import("./slice.ts");
+    expect(sortFields(d)).not.toContain("wiki");
+    expect(() => deck("example.com/wiki/House")).toThrow(/is not an https:\/\/ link/);
+    expect(() => parseDeck("d", "---\ntitle: D\nquestions: [{ from: [name], to: [wiki] }]\nfields:\n  wiki: link\n---\n## A\nwiki: https://example.com/a")).toThrow(
+      /link field "wiki" can't be quizzed/,
+    );
+  });
+});

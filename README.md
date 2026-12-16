@@ -120,6 +120,8 @@ has: feathers?
     - `tags`: comma-separated tags (see below): filter chips; questions from it ask "Which one…?".
     - `svg`: an inline single-line `<svg …>…</svg>` picture.
     - `image`: an `https://` link to a picture (`.jpg`, `.png`, `.webp`…), e.g. a film poster.
+    - `link`: an `https://` link to a page (e.g. its Wikipedia article): a button opening it in a new
+      tab, on the full card (carousel, timeline) but not in the browse grid; never sorted or quizzed.
     - `hidden` (alone or after a type): not shown when browsing and can't be quizzed (e.g. an
       image id, a credit line).
 

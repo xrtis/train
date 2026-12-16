@@ -46,14 +46,14 @@ h1, h2 { margin: 0 0 1rem; }
 
 /* chunky 3D buttons and tiles: a 2px outline and a darker lip below, pressed down when tapped */
 button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-:is(button:not(.bar, .back, .link, .speak), .deck-list a, .explore a) {
+:is(button:not(.bar, .back, .link, .speak), .deck-list a, .explore a, .card-links a) {
   font-weight: 700; color: inherit; text-decoration: none;
   background: var(--card); border: 2px solid var(--border); border-radius: var(--radius);
   box-shadow: 0 var(--lip) 0 var(--lip-color, var(--border));
   padding: 0.7rem 1rem; margin-bottom: var(--lip); /* room for the lip */
 }
-:is(button:not(.bar, .back, .link, .speak), .deck-list a, .explore a):hover:not(:disabled) { background: var(--hover); }
-:is(button:not(.bar, .back, .link, .speak), .deck-list a, .explore a):active:not(:disabled) { translate: 0 var(--lip); box-shadow: none; }
+:is(button:not(.bar, .back, .link, .speak), .deck-list a, .explore a, .card-links a):hover:not(:disabled) { background: var(--hover); }
+:is(button:not(.bar, .back, .link, .speak), .deck-list a, .explore a, .card-links a):active:not(:disabled) { translate: 0 var(--lip); box-shadow: none; }
 button:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 button.primary {
   background: var(--primary); color: var(--on-primary); border-color: var(--primary); --lip-color: var(--primary-lip);
@@ -284,16 +284,27 @@ input[type="search"]:focus-visible { outline: 3px solid var(--accent); outline-o
 select { font: inherit; color: inherit; background: var(--field); border: 2px solid var(--border); border-radius: 0.8rem; padding: 0.55rem 0.7rem; }
 select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 :is(.cards, .missed-cards) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 0.75rem; }
-.card { display: grid; gap: 0.4rem; align-content: start; background: var(--card); border: 2px solid var(--border); border-radius: var(--radius); padding: 0.75rem; }
+/* one column that never grows past the card: a long value (a link) wraps instead of widening it, and the picture with it */
+.card { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 0.4rem; align-content: start; background: var(--card); border: 2px solid var(--border); border-radius: var(--radius); padding: 0.75rem; }
 .card[hidden] { display: none; }
 .card > img { width: 100%; height: 6rem; object-fit: contain; }
 .card > img.photo { height: 14rem; } /* posters, photos: portrait pictures need the room */
+/* photos (posters) fill the card's top, edge to edge (cropped to fit): grid, carousel, timeline */
+.card > img.photo {
+  object-fit: cover; width: calc(100% + 1.5rem); margin: -0.75rem -0.75rem 0; /* to the card's edges, past its padding */
+  border-radius: calc(var(--radius) - 2px) calc(var(--radius) - 2px) 0 0; /* the card's corners, inside its border */
+}
 .card > .emoji { font-size: 3.5rem; text-align: center; }
 .card h3 { margin: 0; font-size: 1.1rem; font-weight: 800; }
-.card dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 0.15rem 0.5rem; font-size: 0.9rem; }
+.card dl { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.15rem 0.5rem; font-size: 0.9rem; }
 .card dt { color: var(--muted); }
-.card dd { margin: 0; }
+.card dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .card small { font-size: 0.7rem; }
+/* link fields: buttons opening their page */
+.card-links { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.25rem; }
+.card-links a { padding: 0.4rem 0.8rem; font-size: 0.9rem; }
+/* the browse grid: a tap opens the card in the carousel, where its links are */
+.cards .card-links { display: none; }
 
 /* typed answers */
 .typed { display: flex; gap: 0.5rem; }
@@ -475,3 +486,14 @@ p.ko { color: var(--ko); font-weight: 700; }
 .field input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .field input:user-invalid { border-color: var(--ko); background: var(--ko-bg); }
 .form-status { margin: 0; min-height: 1.5em; }
+
+/* Wider screens: cards are poster-shaped boxes (7:10), so a poster isn't cut to a square or a strip.
+   Phones keep the fixed heights above. --poster: the poster's height in the carousel. */
+@media (min-width: 40rem) {
+  .cards .card > img.photo { height: auto; aspect-ratio: 7 / 10; }
+  /* carousel: the card as wide as its poster, the poster as tall as the screen allows */
+  .slide .card:has(> img.photo) { --poster: min(60dvh, 36rem); width: min(100%, calc(var(--poster) * 0.7)); }
+  /* timeline: a narrower popover, the poster full width */
+  .card-pop:has(img.photo) { width: 16rem; }
+  .card-pop .card > img.photo { height: auto; aspect-ratio: 7 / 10; }
+}

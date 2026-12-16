@@ -1080,7 +1080,11 @@ function inLanguage(el: HTMLElement, text: string, lang: string | undefined) {
 
 /** One card as in browse: picture, the card's heading (id) as title, the other visible fields as a list. */
 function cardView(deck: Deck, card: Record<string, string>) {
-  const fields = Object.entries(card).filter(([k]) => k !== "id" && !isHidden(deck, k));
+  const shown = Object.entries(card).filter(([k]) => k !== "id" && !isHidden(deck, k));
+  // link fields: a button each, opening the page in a new tab, under the rest (in the carousel and
+  // the timeline popover; not in the browse grid, where a tap on the card opens the carousel)
+  const links = shown.filter(([k]) => fieldType(deck, k) === "link");
+  const fields = shown.filter((f) => !links.includes(f));
   const picture = fields.find(([k, v]) => ["svg", "image"].includes(fieldType(deck, k)) || isVisual(v));
   const rest = fields.filter((f) => f !== picture);
   const el = h(
@@ -1089,6 +1093,7 @@ function cardView(deck: Deck, card: Record<string, string>) {
     picture && value(picture[1]),
     inLanguage(h("h3", {}, card.id ?? ""), card.id ?? "", fieldLang(deck, "id")),
     rest.length > 0 && h("dl", {}, ...rest.flatMap(([k, v]) => [h("dt", {}, fieldName(deck, k)), inLanguage(h("dd", {}, v), v, fieldLang(deck, k))])),
+    links.length > 0 && h("div", { class: "card-links" }, ...links.map(([k, v]) => h("a", { href: v, target: "_blank", rel: "noopener noreferrer" }, `${cap(fieldName(deck, k))} ↗`))),
     card.credit && h("small", { class: "muted" }, card.credit),
   );
   return { el, text: [card.id, ...rest.map(([, v]) => v)].join(" ").toLowerCase() };

@@ -3,7 +3,7 @@
 
 import { parsePeriod } from "./timeline.ts";
 
-export const FIELD_TYPES = ["text", "number", "period", "category", "tags", "svg", "image"] as const;
+export const FIELD_TYPES = ["text", "number", "period", "category", "tags", "svg", "image", "link"] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 export interface Field {
@@ -16,6 +16,9 @@ export const isSvg = (value: string) => value.startsWith("<svg");
 /** A link to a picture on the web (pictures are never files in the repo): https://….jpg */
 export const isImageUrl = (value: string) => /^https:\/\/\S+\.(?:jpe?g|png|webp|gif|avif|svg)$/i.test(value);
 
+/** A link to a web page (link fields: a button opening it). */
+export const isLink = (value: string) => /^https:\/\/\S+$/.test(value);
+
 /** Why a value doesn't fit its type, or null if it does. */
 export function invalidValue(type: FieldType, value: string): string | null {
   switch (type) {
@@ -27,6 +30,8 @@ export function invalidValue(type: FieldType, value: string): string | null {
       return isSvg(value) && value.trimEnd().endsWith("</svg>") ? null : "is not a single-line <svg>…</svg>";
     case "image":
       return isImageUrl(value) ? null : "is not an https:// link to a .jpg, .png, .webp, .gif, .avif or .svg picture";
+    case "link":
+      return isLink(value) ? null : "is not an https:// link";
     default:
       return null;
   }
@@ -69,4 +74,4 @@ export function sortedBy(cards: Record<string, string>[], field: string, type: F
 }
 
 /** Fields that make sense to sort by. */
-export const sortable = (type: FieldType) => type !== "svg" && type !== "tags";
+export const sortable = (type: FieldType) => type !== "svg" && type !== "tags" && type !== "link";
