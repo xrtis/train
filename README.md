@@ -22,9 +22,10 @@ can be hosted publicly while the decks stay private. `bun run build` makes `dist
 for any HTTPS host.
 
 - **Deck source** (the first screen, then Settings, top right of home): repository
-  (`owner/name`), branch (empty: default), folder (empty: whole repo) and a
+  (`owner/name`), branch (empty: default), folder (empty: whole repo) and, for a private repo, a
   [fine-grained token](https://github.com/settings/personal-access-tokens/new) limited to that repo
-  with **Contents: Read-only**. Every `.md` file under the folder is a deck; `README.md` files are skipped.
+  with **Contents: Read-only**. A public repo needs no token (GitHub then allows 60 requests an hour,
+  plenty: a sync takes 2, plus one per changed file). Every `.md` file under the folder is a deck; `README.md` files are skipped.
 - **Sync**: on start and with Sync now in Settings. One request lists the repo, then only changed files
   are downloaded (by content hash). Decks are kept on the device (IndexedDB), so it works offline;
   a deck that fails to parse is listed in Settings under "decks couldn't be read" and the others

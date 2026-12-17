@@ -14,10 +14,15 @@ globalThis.localStorage = {
 let repo: Record<string, [string, string]> = {};
 let requests: string[] = [];
 let status = 200;
+let isPublic = false;
+let rateLimited = false;
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(String(input));
   requests.push(url.pathname);
-  if (new Headers(init?.headers).get("Authorization") !== "Bearer tok") return new Response("{}", { status: 401 });
+  const auth = new Headers(init?.headers).get("Authorization");
+  if (auth && auth !== "Bearer tok") return new Response("{}", { status: 401 });
+  if (rateLimited) return new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0" } });
+  if (!auth && !isPublic) return new Response("{}", { status: 404 }); // a private repo, as GitHub hides it
   if (status !== 200) return new Response(JSON.stringify({ message: "nope" }), { status });
   const path = url.pathname;
   if (path === "/repos/me/brain") return Response.json({ default_branch: "main" });
@@ -40,6 +45,8 @@ beforeEach(async () => {
   await forget();
   requests = [];
   status = 200;
+  isPublic = false;
+  rateLimited = false;
   repo = {
     "README.md": ["r0", "# repo"],
     "decks/README.md": ["r1", "# decks"],
@@ -79,6 +86,15 @@ describe("GitHub sync", () => {
     await expect(sync(src)).rejects.toThrow(/refused \(403\): nope/);
     expect(getSource()).toBeNull();
     expect(await cachedFiles()).toEqual([]);
+  });
+
+  test("no token: a public repo; a private one is not found; the hourly limit", async () => {
+    await expect(sync({ ...src, token: "" })).rejects.toThrow(/private repo \(it needs a token\)/);
+    isPublic = true;
+    expect((await sync({ ...src, token: " " })).files).toHaveLength(2);
+    rateLimited = true;
+    await expect(sync({ ...src, token: "" })).rejects.toThrow(/60 an hour without a token.*add a token/);
+    await expect(sync(src)).rejects.toThrow(/limit of requests is reached: try again later\.$/);
   });
 
   test("whole repo when the folder is empty; a branch skips the default-branch lookup", async () => {

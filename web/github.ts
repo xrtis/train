@@ -1,7 +1,7 @@
 // Decks from a (private) GitHub repository, kept on the device so the app works offline.
 //
-// Read-only, with a fine-grained personal access token (one repo, Contents: read-only) that
-// stays in this browser's storage. A sync lists the repo in one request (git tree) and only
+// Read-only: a public repo needs nothing; a private one a fine-grained personal access token (one
+// repo, Contents: read-only) that stays in this browser's storage. A sync lists the repo in one request (git tree) and only
 // downloads the files whose content changed since the last sync (blob sha).
 import type { DeckFile } from "../src/deck.ts";
 
@@ -12,6 +12,7 @@ export interface GitHubSource {
   branch: string;
   /** Folder holding the decks, "" = the whole repo */
   folder: string;
+  /** "" = none: a public repo (GitHub allows 60 requests an hour without one) */
   token: string;
 }
 
@@ -92,8 +93,9 @@ export async function forget(): Promise<void> {
 async function api(src: GitHubSource, path: string, accept = "application/vnd.github+json"): Promise<Response> {
   let res: Response;
   try {
+    const token = src.token.trim();
     res = await fetch(`https://api.github.com${path}`, {
-      headers: { Accept: accept, Authorization: `Bearer ${src.token.trim()}`, "X-GitHub-Api-Version": "2022-11-28" },
+      headers: { Accept: accept, ...(token && { Authorization: `Bearer ${token}` }), "X-GitHub-Api-Version": "2022-11-28" },
       cache: "no-store",
     });
   } catch {
@@ -102,8 +104,12 @@ async function api(src: GitHubSource, path: string, accept = "application/vnd.gi
   if (res.ok) return res;
   if (res.status === 401) throw new SyncError("GitHub rejected the token: expired, revoked or mistyped?");
   if (res.status === 404) {
-    throw new SyncError(`GitHub found no "${src.repo}"${src.branch ? ` branch "${src.branch}"` : ""}: wrong name, or the token can't see this repo.`);
+    const why = src.token.trim() ? "or the token can't see this repo" : "or a private repo (it needs a token)";
+    throw new SyncError(`GitHub found no "${src.repo}"${src.branch ? ` branch "${src.branch}"` : ""}: wrong name, ${why}.`);
   }
+  // without a token GitHub allows 60 requests an hour
+  if ((res.status === 403 || res.status === 429) && res.headers.get("x-ratelimit-remaining") === "0")
+    throw new SyncError(`GitHub's limit of requests is reached${src.token.trim() ? "" : " (60 an hour without a token)"}: try again later${src.token.trim() ? "" : ", or add a token"}.`);
   const detail = await res.json().then((j) => j?.message as string, () => "");
   throw new SyncError(`GitHub refused (${res.status})${detail ? `: ${detail}` : ""}.`);
 }

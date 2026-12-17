@@ -452,7 +452,7 @@ function settingsPage() {
   const branch = input({ name: "branch", placeholder: "default branch", value: src?.branch ?? "" });
   const dir = input({ name: "folder", placeholder: "whole repo", value: src?.folder ?? "" });
   // a secret like a password: password managers may keep it
-  const token = input({ name: "token", type: "password", required: true, placeholder: "github_pat_…", value: src?.token ?? "", autocomplete: "current-password" });
+  const token = input({ name: "token", type: "password", placeholder: "none: a public repo", value: src?.token ?? "", autocomplete: "current-password" });
   const field = (label: string, el: HTMLInputElement, hint: string) => {
     const hintEl = h("small", { class: "muted", id: `${el.name}-hint` }, hint);
     el.setAttribute("aria-describedby", hintEl.id);
@@ -466,7 +466,7 @@ function settingsPage() {
     field("Repository", repo, "owner/name, e.g. jane/brain"),
     field("Branch", branch, "empty: the repo's default branch"),
     field("Folder", dir, "where the .md decks are; empty: the whole repo"),
-    field("Token", token, "fine-grained, read-only; it stays on this device"),
+    field("Token", token, "only for a private repo: fine-grained, read-only; it stays on this device"),
     save,
     status,
   );
@@ -491,14 +491,14 @@ function settingsPage() {
   const steps = h(
     "ol",
     { class: "muted help" },
-    h("li", {}, "On GitHub, ", tokenLink, "."),
+    h("li", {}, "A public repo needs none. For a private one: on GitHub, ", tokenLink, "."),
     h("li", {}, "Repository access: Only select repositories → your decks repo."),
     h("li", {}, "Permissions → Repository → Contents: Read-only. Pick an expiry date."),
     h("li", {}, "Paste it below. Each .md file under the folder is a deck (README.md files are skipped)."),
   );
   let forgetButton: Child = null;
   if (src) {
-    forgetButton = h("button", {}, "Forget the token and the downloaded decks");
+    forgetButton = h("button", {}, "Forget the deck source and the downloaded decks");
     (forgetButton as HTMLButtonElement).onclick = async () => {
       await forget();
       decks = [];
@@ -508,7 +508,7 @@ function settingsPage() {
     };
   }
   // set up: the steps are the page; later they fold away under the form
-  const help = src ? h("details", { class: "help-fold" }, h("summary", {}, "How to make a token"), steps) : steps;
+  const help = src ? h("details", { class: "help-fold" }, h("summary", {}, "A token, for a private repo"), steps) : steps;
   const source = h("section", { class: "settings-section" }, h("h2", { id: "source-title" }, "Deck source"), help, form, forgetButton);
   source.setAttribute("aria-labelledby", "source-title");
   show(src ? topBar("Settings") : rootBar("Brain"), src && syncSection(), source);
