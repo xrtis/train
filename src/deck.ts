@@ -2,6 +2,7 @@
 //
 //   ---
 //   title: Carolingiens
+//   type: deck                    optional, the default (else "quiz", below)
 //   heading: nom                  the card heading's name, used as a field name below (default "name")
 //   icon: https://…/crown.png     optional, shown on home: emoji, inline SVG or link (default: the
 //                                 deck's first picture, else its initial)
@@ -269,7 +270,7 @@ export function parseDeck(id: string, text: string): Deck {
   if (!front || front.index !== 0) throw new DeckError(`${id}: must start with a YAML header between "---" lines`);
   const header = readHeader(id, front[1]!);
   const kind = header.text("type");
-  if (kind !== undefined && kind !== "quiz") throw new DeckError(`${id}: type must be quiz (or left out for a deck of cards), not "${kind}"`);
+  if (kind !== undefined && kind !== "quiz" && kind !== "deck") throw new DeckError(`${id}: type must be deck (the default) or quiz, not "${kind}"`);
   if (kind === "quiz") return parseQuiz(id, header, text, front[0]);
   if (header.keys.includes("mode")) throw new DeckError(`${id}: mode is for quiz files ("type: quiz"); a deck's questions take a type`);
 

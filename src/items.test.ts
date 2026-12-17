@@ -76,7 +76,8 @@ describe("quiz files (type: quiz)", () => {
 
   test("decks of cards are kind cards; type other than quiz, or mode on a deck, are errors", () => {
     expect(parseDeck("t", "---\ntitle: T\nquestions: [{ from: [name], to: [b] }]\n---\n## 1\nb: x").kind).toBe("cards");
-    expect(() => parseDeck("t", "---\ntitle: T\ntype: cards\n---\n")).toThrow(/type must be quiz/);
+    expect(parseDeck("t", "---\ntitle: T\ntype: deck\nquestions: [{ from: [name], to: [b] }]\n---\n## 1\nb: x").kind).toBe("cards");
+    expect(() => parseDeck("t", "---\ntitle: T\ntype: cards\n---\n")).toThrow(/type must be deck \(the default\) or quiz/);
     expect(() => parseDeck("t", "---\ntitle: T\nmode: input\nquestions: [{ from: [name], to: [b] }]\n---\n## 1\nb: x")).toThrow(/mode is for quiz files/);
     expect(() => quiz("## A?\n- [x] a\n- [ ] b", "questions: [{ from: [name], to: [b] }]\n")).toThrow(/"questions" is for decks of cards/);
   });

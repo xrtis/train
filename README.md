@@ -86,7 +86,8 @@ has: feathers?
   fr: Merci
   ko: 감사합니다
   ```
-- **Header** (YAML; `#` starts a comment). `title:`, then at least one question:
+- **Header** (YAML; `#` starts a comment). `title:`, `type: deck` (optional, the default; `type: quiz` is
+  a [quiz file](#quiz-format-type-quiz)), then at least one question:
   - `heading: <name>`: the card heading's name, in the header (`from: [nom]`) and in questions and
     labels ("Which nom?", "Nom → Règne"). Default `name`.
   - `icon: <emoji | <svg…> | https://…>`: the deck's tile on home. Default: its first picture, else
