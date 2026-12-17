@@ -4,7 +4,8 @@
 export interface Folder {
   path: string; // "history/france"
   name: string; // "france"
-  decks: number; // decks inside, at any depth
+  decks: number; // decks of cards inside, at any depth
+  quizzes: number; // quiz files inside, at any depth
 }
 
 export const folderOf = (id: string) => id.slice(0, Math.max(0, id.lastIndexOf("/")));
@@ -15,7 +16,7 @@ export const ancestors = (path: string) =>
   path ? path.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/")) : [];
 
 /** What a folder shows: its direct sub-folders (by name) and its own decks (in given order). */
-export function listFolder<D extends { id: string }>(decks: D[], folder: string): { folders: Folder[]; decks: D[] } {
+export function listFolder<D extends { id: string; kind?: "cards" | "quiz" }>(decks: D[], folder: string): { folders: Folder[]; decks: D[] } {
   const prefix = folder ? `${folder}/` : "";
   const folders = new Map<string, Folder>();
   const own: D[] = [];
@@ -28,8 +29,9 @@ export function listFolder<D extends { id: string }>(decks: D[], folder: string)
       continue;
     }
     const path = prefix + rest.slice(0, slash);
-    const f = folders.get(path) ?? { path, name: folderName(path), decks: 0 };
-    f.decks++;
+    const f = folders.get(path) ?? { path, name: folderName(path), decks: 0, quizzes: 0 };
+    if (deck.kind === "quiz") f.quizzes++;
+    else f.decks++;
     folders.set(path, f);
   }
   return { folders: [...folders.values()].sort((a, b) => a.name.localeCompare(b.name)), decks: own };

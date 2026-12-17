@@ -339,20 +339,22 @@ royaume: Y
 });
 
 describe("folders", () => {
-  const ids = ["flags", "history/carolingiens", "history/france/capetiens", "codes/morse", "codes/nato"].map((id) => ({ id }));
+  const ids: { id: string; kind?: "cards" | "quiz" }[] = ["flags", "history/carolingiens", "history/france/capetiens", "codes/morse", "codes/nato"].map((id) => ({ id }));
 
   test("top level: sub-folders (with deck counts at any depth) then own decks", () => {
     const { folders, decks } = listFolder(ids, "");
     expect(folders).toEqual([
-      { path: "codes", name: "codes", decks: 2 },
-      { path: "history", name: "history", decks: 2 },
+      { path: "codes", name: "codes", decks: 2, quizzes: 0 },
+      { path: "history", name: "history", decks: 2, quizzes: 0 },
     ]);
+    // quiz files counted apart
+    expect(listFolder([...ids, { id: "codes/trivia", kind: "quiz" }], "").folders[0]).toEqual({ path: "codes", name: "codes", decks: 2, quizzes: 1 });
     expect(decks.map((d) => d.id)).toEqual(["flags"]);
   });
 
   test("nested folder", () => {
     const { folders, decks } = listFolder(ids, "history");
-    expect(folders).toEqual([{ path: "history/france", name: "france", decks: 1 }]);
+    expect(folders).toEqual([{ path: "history/france", name: "france", decks: 1, quizzes: 0 }]);
     expect(decks.map((d) => d.id)).toEqual(["history/carolingiens"]);
     expect(listFolder(ids, "histo").decks).toEqual([]); // a prefix of a name is not a folder
   });

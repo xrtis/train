@@ -81,8 +81,6 @@ function asksOf(deck: Deck, n: number, s = setupOf(deck, n)): Ask[] {
 }
 /** A quiz file's way to answer: the learner's (pick or type) when it has both, else its own. */
 const itemType = (deck: Deck): AnswerType => (deck.modes.length > 1 ? (prefs.answer === "type" ? "input" : "select") : deck.modes[0]!);
-/** How many cards, or questions in a quiz file. */
-const sizeOf = (deck: Deck) => (deck.kind === "quiz" ? deck.items.length : deck.cards.length);
 /** A round of quiz n on the deck's slice (or on given cards: the missed ones); wrong choices from the slice first.
  * A quiz file: its questions (or the missed ones), up to the round size. */
 const newRound = (deck: Deck, n: number, cards?: number[]) => {
@@ -290,8 +288,17 @@ function hueOf(path: string) {
   return HUES[Math.max(0, tops.indexOf(top(path))) % HUES.length]!;
 }
 
-/** A deck's tile on home: its "icon:", else its first picture, else its initial. */
+/** "N" + a word, singular for 1: plural(3, "quiz", "quizzes") → "3 quizzes". */
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** "43 cards", "12 questions". */
+const sizeLabel = (deck: Deck) => (deck.kind === "quiz" ? plural(deck.items.length, "question") : plural(deck.cards.length, "card"));
+/** What a folder holds, at any depth: "2 decks · 1 quiz" (none of a kind: left out). */
+const folderCount = (f: Folder) =>
+  [f.decks > 0 && plural(f.decks, "deck"), f.quizzes > 0 && plural(f.quizzes, "quiz", "quizzes")].filter(Boolean).join(" · ");
+
+/** A deck's tile on home: its "icon:", else its first picture, else its initial; a quiz file: "?". */
 function deckTile(deck: Deck) {
+  if (deck.kind === "quiz" && !deck.icon) return h("span", { class: "tile" }, "?");
   const pic =
     deck.icon ?? deck.cards.flatMap((c) => Object.entries(c)).find(([k, v]) => !isHidden(deck, k) && (isSvg(v) || isImageUrl(v)))?.[1];
   const inner = !pic
@@ -308,7 +315,7 @@ function home(folder: string) {
   const deckButton = (deck: Deck, withPath: boolean) => {
     const name = h("span", {}, deck.title);
     if (withPath && folderOf(deck.id)) name.append(" ", h("span", { class: "path muted" }, folderOf(deck.id)));
-    const a = link({ page: "deck", deck: deck.id }, {}, deckTile(deck), name, h("span", { class: "count muted" }, String(sizeOf(deck))), icon(CHEVRON_ICON, "chevron"));
+    const a = link({ page: "deck", deck: deck.id }, {}, deckTile(deck), name, h("span", { class: "count muted" }, sizeLabel(deck)), icon(CHEVRON_ICON, "chevron"));
     a.style.setProperty("--hue", String(hueOf(deck.id)));
     return a;
   };
@@ -318,7 +325,7 @@ function home(folder: string) {
       { class: "folder" },
       h("span", { class: "tile" }, icon(FOLDER_ICON, "folder-icon")),
       h("span", {}, folderTitle(f.path)),
-      h("span", { class: "count muted" }, `${f.decks} ${f.decks === 1 ? "deck" : "decks"}`),
+      h("span", { class: "count muted" }, folderCount(f)),
       icon(CHEVRON_ICON, "chevron"),
     );
     a.style.setProperty("--hue", String(hueOf(f.path)));
