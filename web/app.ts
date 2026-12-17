@@ -460,11 +460,36 @@ function settingsPage() {
   const dir = input({ name: "folder", placeholder: "whole repo", value: src?.folder ?? "" });
   // a secret like a password: password managers may keep it
   const token = input({ name: "token", type: "password", placeholder: "none: a public repo", value: src?.token ?? "", autocomplete: "current-password" });
-  const field = (label: string, el: HTMLInputElement, hint: string) => {
+  const field = (label: string, el: HTMLInputElement, hint: string, beside?: Node) => {
     const hintEl = h("small", { class: "muted", id: `${el.name}-hint` }, hint);
     el.setAttribute("aria-describedby", hintEl.id);
-    return h("label", { class: "field" }, h("span", {}, label), el, hintEl);
+    return h("label", { class: "field" }, h("span", {}, label), beside ? h("span", { class: "field-row" }, el, beside) : el, hintEl);
   };
+  // how to make a token: a "?" beside its field opens the steps (✕, Esc or a tap outside closes them);
+  // phones: a sheet at the bottom
+  const closeHelp = h("button", { type: "button", class: "back" }, icon(CLOSE_ICON, "back-icon"));
+  closeHelp.setAttribute("popovertarget", "token-help");
+  closeHelp.setAttribute("popovertargetaction", "hide");
+  closeHelp.setAttribute("aria-label", "Close");
+  const tokenLink = h("a", { href: "https://github.com/settings/personal-access-tokens/new", target: "_blank", rel: "noopener" }, "create a fine-grained token");
+  const tokenHelp = h(
+    "div",
+    { id: "token-help", class: "help-pop" },
+    h("div", { class: "help-head" }, h("h2", {}, "A token, for a private repo"), closeHelp),
+    h(
+      "ol",
+      { class: "help" },
+      h("li", {}, "On GitHub, ", tokenLink, "."),
+      h("li", {}, "Repository access: Only select repositories → your decks repo."),
+      h("li", {}, "Permissions → Repository → Contents: Read-only. Pick an expiry date."),
+      h("li", {}, "Paste it in Token."),
+    ),
+    h("p", { class: "muted" }, "A public repo needs none."),
+  );
+  tokenHelp.setAttribute("popover", "auto");
+  const helpButton = h("button", { type: "button", class: "help-button" }, "?");
+  helpButton.setAttribute("popovertarget", tokenHelp.id);
+  helpButton.setAttribute("aria-label", "How to make a token");
   const status = h("p", { class: "form-status", role: "status" });
   const save = h("button", { class: "primary", type: "submit" }, "Save and download decks");
   const form = h(
@@ -472,8 +497,8 @@ function settingsPage() {
     { class: "source-form", method: "post" }, // never GET: the token must not end up in a URL
     field("Repository", repo, "owner/name, e.g. jane/brain"),
     field("Branch", branch, "empty: the repo's default branch"),
-    field("Folder", dir, "where the .md decks are; empty: the whole repo"),
-    field("Token", token, "only for a private repo: fine-grained, read-only; it stays on this device"),
+    field("Folder", dir, "each .md file under it is a deck (README.md skipped); empty: the whole repo"),
+    field("Token", token, "only for a private repo: fine-grained, read-only; it stays on this device", helpButton),
     save,
     status,
   );
@@ -494,32 +519,43 @@ function settingsPage() {
     }
   };
 
-  const tokenLink = h("a", { href: "https://github.com/settings/personal-access-tokens/new", target: "_blank", rel: "noopener" }, "create a fine-grained token");
-  const steps = h(
-    "ol",
-    { class: "muted help" },
-    h("li", {}, "A public repo needs none. For a private one: on GitHub, ", tokenLink, "."),
-    h("li", {}, "Repository access: Only select repositories → your decks repo."),
-    h("li", {}, "Permissions → Repository → Contents: Read-only. Pick an expiry date."),
-    h("li", {}, "Paste it below. Each .md file under the folder is a deck (README.md files are skipped)."),
-  );
-  let forgetButton: Child = null;
-  if (src) {
-    forgetButton = h("button", {}, "Forget the deck source and the downloaded decks");
-    (forgetButton as HTMLButtonElement).onclick = async () => {
-      await forget();
-      decks = [];
-      deckErrors = [];
-      syncMessage = "";
-      await start();
-    };
-  }
-  // set up: the steps are the page; later they fold away under the form
-  const help = src ? h("details", { class: "help-fold" }, h("summary", {}, "A token, for a private repo"), steps) : steps;
-  const source = h("section", { class: "settings-section" }, h("h2", { id: "source-title" }, "Deck source"), help, form, forgetButton);
+  const source = h("section", { class: "settings-section" }, h("h2", { id: "source-title" }, "Deck source"), form, tokenHelp);
   source.setAttribute("aria-labelledby", "source-title");
-  show(src ? topBar("Settings") : rootBar("Brain"), src && syncSection(), source);
+  show(src ? topBar("Settings") : rootBar("Brain"), src && syncSection(), source, src && forgetSection());
   if (!src) repo.focus();
+}
+
+/** Settings, last and apart from the form: forget the deck source, in two steps (Forget…, then confirm). */
+function forgetSection() {
+  const ask = h("button", { type: "button", class: "danger" }, "Forget this device's decks…");
+  const cancel = h("button", { type: "button" }, "Cancel");
+  const confirm = h("button", { type: "button", class: "danger solid" }, "Forget");
+  const sure = h(
+    "div",
+    { class: "forget-confirm", hidden: true },
+    h("p", {}, "This device forgets the repo, the token and the downloaded decks. The repo on GitHub stays as it is."),
+    h("div", { class: "row" }, cancel, confirm),
+  );
+  ask.onclick = () => {
+    ask.hidden = true;
+    sure.hidden = false;
+    cancel.focus(); // the safe choice first
+  };
+  cancel.onclick = () => {
+    sure.hidden = true;
+    ask.hidden = false;
+    ask.focus();
+  };
+  confirm.onclick = async () => {
+    await forget();
+    decks = [];
+    deckErrors = [];
+    syncMessage = "";
+    await start();
+  };
+  const section = h("section", { class: "settings-section forget" }, h("h2", { id: "forget-title" }, "Forget"), ask, sure);
+  section.setAttribute("aria-labelledby", "forget-title");
+  return section;
 }
 
 /** One deck: views to explore it (browse, tree, timeline), then quiz (round settings + modes). */
